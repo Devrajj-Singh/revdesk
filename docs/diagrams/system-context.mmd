@@ -1,0 +1,13 @@
+flowchart LR
+    U[Sales team user] --> W[Next.js Web App]
+    W -->|Sign in / refresh| AUTH[Supabase Auth]
+    AUTH -->|Access JWT| W
+    W -->|Bearer JWT + workspace context| API[FastAPI Business API]
+    API -->|Verify JWT via JWKS| AUTH
+    API -->|Membership + RBAC + tenant context| DB[(PostgreSQL)]
+    API --> AI[LLM Provider Adapter]
+    AI --> LLM[Configured LLM API]
+    API -. V1 background jobs .-> Q[Redis Queue]
+    Q --> WORKER[Celery Worker]
+    WORKER --> DB
+    WORKER --> EXT[Webhook Receivers]

@@ -1,0 +1,17 @@
+sequenceDiagram
+    actor Rep as Sales Representative
+    participant Web as Next.js
+    participant API as FastAPI
+    participant DB as PostgreSQL
+    Rep->>Web: Convert qualified lead
+    Web->>API: POST /leads/{id}/convert
+    API->>API: Verify JWT, membership, permission
+    API->>DB: BEGIN + set transaction-local tenant context
+    API->>DB: Lock lead and verify not converted
+    API->>DB: Create/find company and create contact
+    API->>DB: Optionally create deal
+    API->>DB: Mark lead converted; write activity + audit
+    API->>DB: COMMIT
+    DB-->>API: Created resource IDs
+    API-->>Web: 201 conversion result
+    Web-->>Rep: Show contact, company, and deal

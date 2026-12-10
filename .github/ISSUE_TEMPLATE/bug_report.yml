@@ -1,0 +1,38 @@
+name: Bug report
+description: Report a reproducible defect in RevDesk.
+title: "bug: "
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the defect and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Sign in as ...\n2. Open ...\n3. Click ..."
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Add screenshots/log excerpts with secrets and personal data removed.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [web, api, database, auth, ai, integrations, devops]
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Safety checks
+      options:
+        - label: I removed tokens, secrets, and real customer data from this report.
+          required: true

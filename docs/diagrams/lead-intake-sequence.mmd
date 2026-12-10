@@ -1,0 +1,16 @@
+sequenceDiagram
+    actor Prospect
+    participant Form as Website Form
+    participant API as FastAPI
+    participant DB as PostgreSQL
+    participant Sales as CRM User
+    Prospect->>Form: Submit contact details
+    Form->>API: POST public lead intake (V1 API key)
+    API->>API: Validate key scope, rate limit, payload
+    API->>DB: Insert lead + audit event
+    DB-->>API: New lead ID
+    API-->>Form: 201 Created + reference ID
+    Sales->>API: Fetch leads for active workspace
+    API->>DB: Query workspace-scoped leads
+    DB-->>API: Lead record
+    API-->>Sales: Lead details

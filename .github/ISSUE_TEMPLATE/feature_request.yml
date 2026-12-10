@@ -1,0 +1,39 @@
+name: Feature request
+description: Propose a product capability tied to a business workflow.
+title: "feat: "
+labels: ["type:feature"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: Which target user has this problem?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: "- Given ... when ... then ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [web, api, database, auth, ai, integrations, devops, docs]
+    validations:
+      required: true
+  - type: checkboxes
+    id: tenancy
+    attributes:
+      label: Impact checks
+      options:
+        - label: I considered workspace isolation and role permissions.
+        - label: I considered privacy and data exposure.

@@ -1,0 +1,70 @@
+# 07 — Security, Privacy, and Threat Model
+
+## Security objectives
+
+Confidentiality between workspaces, integrity of CRM records, controlled access to AI features, and safe handling of public integrations.
+
+## Threats and controls
+
+| Threat | Baseline control | Required test/evidence |
+|---|---|---|
+| Cross-tenant object access | Workspace membership check, scoped repository queries, RLS | User in workspace A cannot read/update/delete workspace B record by guessed UUID |
+| Broken role authorization | Central permission matrix and service checks | Sales rep cannot invite users, change stages, or access team-wide admin functions |
+| JWT spoofing/replay | Trusted signature verification, issuer/expiry/algorithm checks, short-lived access tokens | Tampered, expired, wrong-issuer, and wrong-key token rejected |
+| Mass assignment | Explicit Pydantic schemas and allow-listed update fields | User cannot set `workspace_id`, `owner_id`, or role through generic patch |
+| SQL injection | SQLAlchemy parameterized queries; no string-built SQL from user input | Injection strings treated as data |
+| CSV formula injection | Escape dangerous leading characters on exports; validate imports | Exported cells cannot execute formulas when opened in common spreadsheet tools |
+| Public API abuse | Key scopes, rate limits, payload size limits, request validation | Rate-limit and invalid-key tests |
+| Webhook forgery/replay | HMAC signature, timestamp, event ID, receiver verification docs | Invalid signature/old timestamp rejected by test receiver |
+| AI prompt injection | Treat CRM text as untrusted data; delimit context; prohibit tool execution/side effects; human approval | Malicious lead notes cannot trigger sending or data access outside permitted context |
+| Sensitive data leakage | Minimize prompt context and logs; provider keys server-side; no raw tokens in logs | Log review and AI provider failure tests |
+| Resource exhaustion | Pagination, import caps, AI token limits, request timeouts, rate limits | Boundary tests and load smoke test |
+| Secret exposure | `.env` excluded, platform secret store, key rotation procedure | Secret scanning and repository review |
+
+## Authentication
+
+- Use Supabase Auth for credentials and session lifecycle.
+- FastAPI verifies JWT signature using Supabase JWKS when the project uses asymmetric signing keys. Validate claims such as `iss`, `exp`, and expected audience where configured.
+- If the project uses a shared-secret signing configuration, use the verification method recommended by Supabase; do not assume JWKS contains keys for HS256.
+- Never decode a JWT and trust its claims without verifying the signature.
+
+## Authorization
+
+- Authentication identifies the user; authorization determines what they can do.
+- Resolve active membership from the database for the requested workspace.
+- Enforce role and record ownership/assignment rules at the service layer.
+- Scope every repository query to the current workspace.
+- Use RLS as defense in depth. Default-deny when tenant context is absent.
+- Do not rely on user-editable profile metadata for role claims.
+
+## RLS implementation note
+
+The starter migration uses a transaction-local GUC context (`app.workspace_id`, `app.user_id`) for direct FastAPI/SQLAlchemy database access. The runtime DB role must not own the tables and must not have `BYPASSRLS`. The API must validate JWT and membership before setting context. Set the context inside each transaction with transaction-local semantics. Test pool reuse and missing-context behavior. This design protects against accidental unscoped SQL but does not protect against compromise of a DB credential allowed to set arbitrary tenant context.
+
+## Privacy and AI
+
+- Send only the minimum CRM fields needed for a specific user-triggered AI operation.
+- Disclose the configured provider and relevant data handling in the product's privacy page/settings before using real data.
+- Do not include credentials, full contact exports, or unrelated workspace records in prompts.
+- Avoid storing raw prompts unless necessary for debugging and consented; prefer request metadata and redacted output.
+- AI results are suggestions, not verified facts. Show source activity/context and let a user review.
+- Do not auto-send messages or autonomously change customer records.
+
+## Pre-production checklist
+
+- [ ] Secrets are rotated and stored only in platform secret managers.
+- [ ] CORS allow-lists only the expected web origins.
+- [ ] Trusted hosts and HTTPS are configured.
+- [ ] Auth, workspace membership, role, and object-level authorization tests pass.
+- [ ] RLS policies are enabled and tested for every tenant-owned table.
+- [ ] Public endpoints have rate and payload limits.
+- [ ] CSV import/export has size, encoding, formula-injection, and validation controls.
+- [ ] AI requests have context limits, token caps, timeouts, and human approval.
+- [ ] Audit logs contain no secrets or unnecessary PII.
+- [ ] Database backup and restore have been tested.
+- [ ] Dependency and secret scanning are enabled.
+- [ ] Privacy notice and demo-data labeling are accurate.
+
+## Security references
+
+See OWASP API Security Top 10 and Supabase RLS/JWT documentation in `docs/14-references.md`.

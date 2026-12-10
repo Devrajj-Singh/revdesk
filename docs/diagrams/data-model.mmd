@@ -1,0 +1,20 @@
+erDiagram
+    AUTH_USERS ||--o| PROFILES : has
+    AUTH_USERS ||--o{ WORKSPACE_MEMBERSHIPS : joins
+    WORKSPACES ||--o{ WORKSPACE_MEMBERSHIPS : contains
+    WORKSPACES ||--o{ WORKSPACE_INVITATIONS : issues
+    WORKSPACES ||--o{ PIPELINE_STAGES : configures
+    WORKSPACES ||--o{ LEADS : owns
+    WORKSPACES ||--o{ COMPANIES : owns
+    WORKSPACES ||--o{ CONTACTS : owns
+    WORKSPACES ||--o{ DEALS : owns
+    WORKSPACES ||--o{ TASKS : owns
+    WORKSPACES ||--o{ ACTIVITIES : owns
+    WORKSPACES ||--o{ AUDIT_LOGS : records
+    WORKSPACES ||--o{ AI_GENERATIONS : records
+    COMPANIES o|--o{ CONTACTS : employs
+    COMPANIES o|--o{ DEALS : associated
+    CONTACTS o|--o{ DEALS : primary_contact
+    PIPELINE_STAGES ||--o{ DEALS : stage
+    LEADS o|--o| CONTACTS : converts_to
+    LEADS o|--o{ AI_GENERATIONS : summarized
