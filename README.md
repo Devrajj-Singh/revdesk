@@ -28,15 +28,15 @@ RevDesk is a multi-tenant B2B CRM for small agencies, consultancies, and service
 ```text
 revdesk/
 ├── apps/
-│   ├── web/                    # Next.js frontend (create during bootstrap)
-│   └── api/                    # FastAPI backend (create during bootstrap)
+│   ├── web/                    # Next.js frontend
+│   └── api/                    # FastAPI backend
 ├── supabase/
 │   └── migrations/             # PostgreSQL schema and RLS migrations
 ├── docs/
 │   ├── diagrams/               # Mermaid architecture, data and sequence diagrams
 │   ├── decisions/              # Architecture Decision Records (ADRs)
 │   └── ...                     # PRD, API, security, testing, roadmap, runbooks
-├── .github/                    # Issue and pull-request templates
+├── .github/                    # Issue and pull-request templates and workflows
 ├── .env.example
 ├── .gitignore
 └── README.md
@@ -53,6 +53,22 @@ revdesk/
 - **Delivery:** Docker, GitHub Actions, managed app hosting, Supabase.
 
 The architecture and integration decisions are documented in `docs/04-architecture.md` and ADRs. Do not add a service just because it is popular; add it when the requirements need it.
+
+## Project tracking
+
+The full phase plan is in [docs/11-roadmap-and-backlog.md](docs/11-roadmap-and-backlog.md).
+
+Phase tracker issues:
+- [M0 — Repository & Engineering Foundation](https://github.com/Devrajj-Singh/revdesk/issues/32)
+- [M1 — Identity, Workspaces & Tenant Security](https://github.com/Devrajj-Singh/revdesk/issues/33)
+- [M2 — Core CRM Records & Pipeline](https://github.com/Devrajj-Singh/revdesk/issues/34)
+- [M3 — Sales Activities, Tasks & CSV](https://github.com/Devrajj-Singh/revdesk/issues/35)
+- [M4 — Analytics & Product Polish](https://github.com/Devrajj-Singh/revdesk/issues/36)
+- [M5 — Human-Reviewed AI Assistance](https://github.com/Devrajj-Singh/revdesk/issues/37)
+- [M6 — API Integrations & Background Processing](https://github.com/Devrajj-Singh/revdesk/issues/38)
+- [M7 — Deployment, Security Review & Portfolio Release](https://github.com/Devrajj-Singh/revdesk/issues/39)
+
+Work sequentially. Pick an implementation issue from the current phase, create a short-lived branch using the issue number, and link the issue in the pull request. The `milestone:M0` through `milestone:M7` labels group issues by phase.
 
 ## Start here
 
@@ -74,12 +90,12 @@ The architecture and integration decisions are documented in `docs/04-architectu
 
 ## Current limitations / explicit non-goals
 
-The first release is not a replacement for Salesforce or HubSpot. It does not include a full marketing automation suite, bulk email campaign delivery, telephony, accounting, invoicing, payment processing, custom report builders, mobile native apps, or autonomous AI sales agents. See `docs/02-scope-and-release-plan.md`.
+The first release is not a replacement for Salesforce or HubSpot. It does not include a full marketing automation suite, bulk email campaign delivery, telephony, accounting, invoicing, payment processing, custom report builders, mobile native apps, or autonomous AI sales agents. See [docs/02-scope-and-release-plan.md](docs/02-scope-and-release-plan.md).
 
-## Product Catalog packages
+## Project Catalog packages
 
-Indicative portfolio packages are documented in `docs/12-portfolio-and-catalog.md`. Prices are for bounded implementations with explicit limits, not unlimited enterprise custom development. Hosting, paid third-party services, large migrations, and scope additions are separately quoted.
+Indicative portfolio packages are documented in [docs/12-portfolio-and-catalog.md](docs/12-portfolio-and-catalog.md). Prices are for bounded implementations with explicit limits, not unlimited enterprise custom development. Hosting, paid third-party services, large migrations, and scope additions are separately quoted.
 
 ## License
 
-No license is included yet. Decide whether this repository will be public, private, open-source, or all-rights-reserved before adding a `LICENSE` file. Do not imply that third-party trademarks or assets belong to this project.
+This project is licensed under the [MIT License](LICENSE). Third-party names, logos, brands, and assets remain the property of their respective owners.
