@@ -1,118 +1,126 @@
 # 11 — Roadmap and GitHub Backlog
 
-Build sequentially. Do not parallelize features before the foundation and tenancy rules are stable.
+Build sequentially. Do not parallelize feature work before identity and tenant isolation are stable.
 
-## Milestone M0 — Repository and engineering foundation
+The repository currently tracks implementation in GitHub Issues. Each task is tagged with its phase label (\`milestone:M0\` through \`milestone:M7\`), along with type, priority, area and size labels. The [TRACKER] issues below act as phase-level checklists and define exit criteria.
 
-- [ ] Create GitHub repository and add this starter pack.
-- [ ] Create `web` app with Next.js App Router and TypeScript strict mode.
-- [ ] Create FastAPI app and health endpoints.
-- [ ] Add formatting/lint/type/test scripts.
-- [ ] Add CI workflow after app lockfiles exist.
-- [ ] Add issue templates, PR template, branch rules, and project board.
+> Note: The connected GitHub integration used to prepare this repository can create issues and apply labels, but cannot create native GitHub Milestones or Projects boards. The phase tracker issues and labels are the current tracking mechanism.
 
-**Exit:** clean local setup; web and API boot; CI checks run.
+## M0 — Repository & Engineering Foundation
 
-## Milestone M1 — Identity, workspace, and tenant security
+**Tracker:** [#32 — M0](https://github.com/Devrajj-Singh/revdesk/issues/32)  
+**Task issues:** [#1](https://github.com/Devrajj-Singh/revdesk/issues/1) · [#2](https://github.com/Devrajj-Singh/revdesk/issues/2) · [#3](https://github.com/Devrajj-Singh/revdesk/issues/3) · [#4](https://github.com/Devrajj-Singh/revdesk/issues/4)
 
-- [ ] Configure Supabase Auth and cookie-aware Next.js clients.
-- [ ] Implement JWT verification in FastAPI using trusted Supabase signing configuration.
-- [ ] Implement profiles, workspaces, memberships, invitations.
-- [ ] Implement owner/admin/manager/sales-rep permissions.
-- [ ] Apply tenant RLS and least-privilege runtime DB role.
-- [ ] Add RLS and cross-workspace tests.
-- [ ] Build workspace onboarding and switcher.
+- [ ] Bootstrap the Next.js App Router app with TypeScript strict mode.
+- [ ] Bootstrap the FastAPI app and health endpoints.
+- [ ] Establish local development, environment validation, formatting, linting, type-checking and tests.
+- [ ] Enable CI after app manifests and lockfiles are committed.
 
-**Exit:** two workspaces with separate users; cross-tenant access denied by tests and API.
+**Exit:** clean local setup; web and API boot; quality checks and CI run.
 
-## Milestone M2 — Core CRM records
+## M1 — Identity, Workspaces & Tenant Security
 
-- [ ] Leads CRUD, filtering, search, assignment.
-- [ ] Companies CRUD.
-- [ ] Contacts CRUD and company relationship.
-- [ ] Pipeline stages and deals CRUD.
-- [ ] Deal Kanban/list view and stage transitions.
-- [ ] Lead conversion service and transaction tests.
+**Tracker:** [#33 — M1](https://github.com/Devrajj-Singh/revdesk/issues/33)  
+**Task issues:** [#5](https://github.com/Devrajj-Singh/revdesk/issues/5) · [#6](https://github.com/Devrajj-Singh/revdesk/issues/6) · [#7](https://github.com/Devrajj-Singh/revdesk/issues/7) · [#8](https://github.com/Devrajj-Singh/revdesk/issues/8) · [#9](https://github.com/Devrajj-Singh/revdesk/issues/9) · [#10](https://github.com/Devrajj-Singh/revdesk/issues/10)
 
-**Exit:** lead-to-contact/company/deal flow works end to end.
+- [ ] Configure Supabase Auth and session handling.
+- [ ] Verify access tokens in FastAPI using trusted signing configuration.
+- [ ] Implement profiles, workspaces, memberships and invitations.
+- [ ] Implement owner/admin/manager/sales_rep permissions.
+- [ ] Apply tenant RLS and least-privilege runtime DB access.
+- [ ] Add cross-workspace allow/deny tests.
 
-## Milestone M3 — Daily operations
+**Exit:** two workspaces with separate users; cross-tenant access is denied by API and database tests.
 
-- [ ] Activities and notes timeline.
-- [ ] Tasks, assignment, due dates, completion.
-- [ ] CSV lead import preview/commit and error results.
-- [ ] CSV export with formula-injection protection.
-- [ ] Audit trail for critical actions.
+## M2 — Core CRM Records & Pipeline
 
-**Exit:** a rep can run a day of sales work in the product.
+**Tracker:** [#34 — M2](https://github.com/Devrajj-Singh/revdesk/issues/34)  
+**Task issues:** [#11](https://github.com/Devrajj-Singh/revdesk/issues/11) · [#12](https://github.com/Devrajj-Singh/revdesk/issues/12) · [#13](https://github.com/Devrajj-Singh/revdesk/issues/13) · [#14](https://github.com/Devrajj-Singh/revdesk/issues/14)
 
-## Milestone M4 — Analytics and product polish
+- [ ] Implement lead CRUD, search, filtering and assignment.
+- [ ] Implement companies and contacts.
+- [ ] Implement pipeline stages and deals with Kanban/list views.
+- [ ] Implement atomic lead conversion.
 
-- [ ] Dashboard aggregation endpoints.
-- [ ] Date filters and metric definitions.
-- [ ] Seed/demo dataset and reset script.
-- [ ] Empty/loading/error/accessibility states.
-- [ ] Performance test with seeded dataset.
+**Exit:** lead-to-contact/company/deal workflow works end-to-end.
 
-**Exit:** dashboard numbers reconcile to database fixtures and the demo is stable.
+## M3 — Sales Activities, Tasks & CSV
 
-## Milestone M5 — AI assistance
+**Tracker:** [#35 — M3](https://github.com/Devrajj-Singh/revdesk/issues/35)  
+**Task issues:** [#15](https://github.com/Devrajj-Singh/revdesk/issues/15) · [#16](https://github.com/Devrajj-Singh/revdesk/issues/16) · [#17](https://github.com/Devrajj-Singh/revdesk/issues/17) · [#18](https://github.com/Devrajj-Singh/revdesk/issues/18) · [#19](https://github.com/Devrajj-Singh/revdesk/issues/19)
 
-- [ ] Provider adapter and typed response schema.
-- [ ] Lead summary generation.
-- [ ] Follow-up draft generation.
-- [ ] Prompt/context minimization and redaction.
-- [ ] AI rate/token budgets and failure handling.
-- [ ] Evaluation set for factuality, relevance, and unsupported claims.
-- [ ] Human edit/copy/discard flow.
+- [ ] Implement activity timeline and notes.
+- [ ] Implement tasks, assignments and follow-up reminders.
+- [ ] Implement CSV lead import preview, mapping and row validation.
+- [ ] Implement safe CSV export with formula-injection protection.
+- [ ] Add append-only audit trail for critical actions.
 
-**Exit:** AI features are useful, traceable, and cannot trigger autonomous external actions.
+**Exit:** a representative can manage a normal day of sales work in RevDesk.
 
-## Milestone M6 — Integrations and background processing
+## M4 — Analytics & Product Polish
 
-- [ ] Scoped API key creation/revocation (hash stored, secret shown once).
-- [ ] Public lead intake endpoint and rate limiting.
-- [ ] Webhook endpoint configuration and signing.
-- [ ] Durable delivery queue with retries and delivery history.
-- [ ] Async CSV import if larger uploads are supported.
-- [ ] Integration documentation and sample webhook receiver.
+**Tracker:** [#36 — M4](https://github.com/Devrajj-Singh/revdesk/issues/36)  
+**Task issues:** [#20](https://github.com/Devrajj-Singh/revdesk/issues/20) · [#21](https://github.com/Devrajj-Singh/revdesk/issues/21) · [#22](https://github.com/Devrajj-Singh/revdesk/issues/22)
 
-**Exit:** lead intake and webhook delivery are demonstrated using a local test receiver.
+- [ ] Implement dashboard aggregation endpoints and date filters.
+- [ ] Add deterministic fictional demo data and reset workflow.
+- [ ] Complete loading/empty/error states, responsive UI and accessibility checks.
+- [ ] Verify dashboard metrics against seeded records.
 
-## Milestone M7 — Release and portfolio
+**Exit:** metrics reconcile to database fixtures and the demo is stable.
 
-- [ ] Deploy web/API and configure staging/demo environments.
-- [ ] Verify backups/restore and release procedure.
+## M5 — Human-Reviewed AI Assistance
+
+**Tracker:** [#37 — M5](https://github.com/Devrajj-Singh/revdesk/issues/37)  
+**Task issues:** [#23](https://github.com/Devrajj-Singh/revdesk/issues/23) · [#24](https://github.com/Devrajj-Singh/revdesk/issues/24) · [#25](https://github.com/Devrajj-Singh/revdesk/issues/25)
+
+- [ ] Implement a provider adapter and typed response schemas.
+- [ ] Implement lead summaries and follow-up drafts.
+- [ ] Minimize and permission-check CRM context.
+- [ ] Add rate/token budgets, safe failure handling and an evaluation set.
+- [ ] Keep all external communication under human approval.
+
+**Exit:** AI suggestions are useful and traceable; AI cannot autonomously send messages or mutate CRM data.
+
+## M6 — API Integrations & Background Processing
+
+**Tracker:** [#38 — M6](https://github.com/Devrajj-Singh/revdesk/issues/38)  
+**Task issues:** [#26](https://github.com/Devrajj-Singh/revdesk/issues/26) · [#27](https://github.com/Devrajj-Singh/revdesk/issues/27) · [#28](https://github.com/Devrajj-Singh/revdesk/issues/28)
+
+- [ ] Implement scoped API key creation/revocation with hashed secrets.
+- [ ] Implement public lead intake and rate limiting.
+- [ ] Implement signed webhooks, retries and delivery history.
+- [ ] Add a durable worker for imports and webhook delivery.
+
+**Exit:** lead intake and webhook delivery are demonstrated with a local test receiver.
+
+## M7 — Deployment, Security Review & Portfolio Release
+
+**Tracker:** [#39 — M7](https://github.com/Devrajj-Singh/revdesk/issues/39)  
+**Task issues:** [#29](https://github.com/Devrajj-Singh/revdesk/issues/29) · [#30](https://github.com/Devrajj-Singh/revdesk/issues/30) · [#31](https://github.com/Devrajj-Singh/revdesk/issues/31)
+
+- [ ] Deploy web/API and configure demo environments.
+- [ ] Verify backup/restore and release procedures.
 - [ ] Complete security checklist and E2E golden path.
-- [ ] Produce screenshots, architecture diagrams, README walkthrough, and short demo video.
-- [ ] Publish portfolio case study with honest scope and demo-data disclosure.
-- [ ] Create Project Catalog packages with bounded deliverables.
+- [ ] Produce screenshots, architecture diagrams, README walkthrough and demo video.
+- [ ] Publish a truthful portfolio case study with demo-data disclosure.
+- [ ] Prepare Project Catalog packages with bounded deliverables.
 
-**Exit:** reproducible, deployed, documented demo suitable for client review.
+**Exit:** reproducible, deployed and documented demo suitable for client review.
 
-## GitHub labels
+## GitHub label conventions
 
-- Type: `type:feature`, `type:bug`, `type:docs`, `type:refactor`, `type:security`, `type:testing`, `type:chore`.
-- Priority: `priority:P0`, `priority:P1`, `priority:P2`, `priority:P3`.
-- Area: `area:web`, `area:api`, `area:database`, `area:auth`, `area:ai`, `area:integrations`, `area:devops`.
-- Size: `size:XS`, `size:S`, `size:M`, `size:L`, `size:XL`.
+- **Phase:** \`milestone:M0\` through \`milestone:M7\`.
+- **Type:** \`type:feature\`, \`type:chore\`, \`type:docs\`, \`type:testing\` (additional types can be added when needed).
+- **Priority:** \`priority:P0\` (critical), \`priority:P1\` (high), \`priority:P2\` (normal).
+- **Area:** \`area:web\`, \`area:api\`, \`area:database\`, \`area:auth\`, \`area:ai\`, \`area:integrations\`, \`area:devops\`, \`area:security\`, \`area:testing\`, \`area:documentation\`.
+- **Size:** \`size:S\`, \`size:M\`, \`size:L\`, \`size:XL\`.
 
-## Starter issues to create
+## Working rules
 
-1. Bootstrap Next.js App Router app.
-2. Bootstrap FastAPI app and health endpoints.
-3. Configure local development and environment validation.
-4. Add Supabase Auth integration.
-5. Create workspace and membership migrations.
-6. Implement JWT verification and active workspace dependency.
-7. Add RLS policies and cross-tenant security tests.
-8. Implement lead CRUD and list filters.
-9. Implement contacts and companies.
-10. Implement pipeline stages and deal CRUD.
-11. Implement atomic lead conversion.
-12. Implement activity timeline and tasks.
-13. Implement CSV lead import/export.
-14. Implement dashboard metrics.
-15. Implement AI lead summary and follow-up draft.
-16. Implement public lead intake API and webhooks.
-17. Deploy and produce portfolio evidence.
+1. Start with M0 and work in milestone order. Do not skip tenant security to build UI features.
+2. Every implementation issue must satisfy its acceptance criteria before closing.
+3. Use a branch named \`feat/<issue-number>-short-name\`, \`fix/<issue-number>-short-name\`, or \`docs/<issue-number>-short-name\`.
+4. Reference the issue in the pull request and include tests/evidence.
+5. Never commit secrets, real customer data, access tokens, \`.env\` files or database dumps.
+6. Keep the MVP scope narrow; move non-essential features to the later roadmap rather than expanding a milestone.
