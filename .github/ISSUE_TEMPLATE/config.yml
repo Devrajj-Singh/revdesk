@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: RevDesk documentation
+    url: https://github.com/Devrajj-Singh/revdesk/tree/main/docs
+    about: Read the product requirements, architecture, security plan, and roadmap before opening an issue.
