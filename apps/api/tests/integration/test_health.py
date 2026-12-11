@@ -17,15 +17,15 @@ def test_health_endpoint_returns_ok(client: TestClient) -> None:
     assert "X-Request-ID" in response.headers
 
 
-def test_ready_endpoint_accurately_reports_m0_checks(client: TestClient) -> None:
-    """GET /ready explicitly marks DB and auth checks as not_implemented in M0."""
+def test_ready_endpoint_accurately_reports_unconfigured_dependencies(client: TestClient) -> None:
+    """GET /ready reports unavailable when DB and auth verification are unconfigured."""
     response = client.get("/ready")
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "ready"
+    assert body["status"] == "not_ready"
     assert body["checks"]["configuration"]["status"] == "ok"
-    assert body["checks"]["database"]["status"] == "not_implemented"
-    assert body["checks"]["auth"]["status"] == "not_implemented"
+    assert body["checks"]["database"]["status"] == "unavailable"
+    assert body["checks"]["auth"]["status"] == "unavailable"
 
 
 def test_api_v1_health_endpoint_returns_ok(client: TestClient) -> None:

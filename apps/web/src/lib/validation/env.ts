@@ -15,8 +15,12 @@ const httpUrlSchema = z
   .string()
   .url("Must be a valid URL")
   .refine((value) => {
-    const protocol = new URL(value).protocol;
-    return protocol === "http:" || protocol === "https:";
+    try {
+      const protocol = new URL(value).protocol;
+      return protocol === "http:" || protocol === "https:";
+    } catch {
+      return false;
+    }
   }, "URL must use http:// or https://")
   .transform((value) => value.replace(/\/+$/, ""));
 

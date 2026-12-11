@@ -17,22 +17,27 @@ Workspace selection: `X-Workspace-ID: <uuid>` or a workspace-scoped path; the AP
 
 ## Health
 
-- `GET /health/live` — process liveness.
-- `GET /health/ready` — readiness including database connectivity; do not expose internal credentials or host data.
+- `GET /health` (alias `/health/live`) — process liveness without external DB dependency.
+- `GET /ready` (alias `/health/ready`) — readiness reporting configuration, PostgreSQL `SELECT 1` connectivity, and JWT verification setup; returns `503` in `staging`/`production` when required dependencies are unavailable.
+- `GET /api/v1/health` — API v1 router health.
 
-## Identity and workspaces
+## Identity, workspaces, and invitations (M1)
 
-- `GET /api/v1/me`
-- `GET /api/v1/workspaces`
-- `POST /api/v1/workspaces`
-- `GET /api/v1/workspaces/{workspace_id}`
-- `PATCH /api/v1/workspaces/{workspace_id}`
-- `GET /api/v1/workspaces/{workspace_id}/members`
-- `POST /api/v1/workspaces/{workspace_id}/invitations`
-- `PATCH /api/v1/workspaces/{workspace_id}/members/{user_id}`
-- `DELETE /api/v1/workspaces/{workspace_id}/members/{user_id}`
+- `GET /api/v1/me` — verified principal, synced `profiles` row, and active workspace memberships.
+- `PATCH /api/v1/me` — update own `display_name` / `avatar_url` (never roles).
+- `GET /api/v1/workspaces` — list active workspaces for the authenticated user.
+- `POST /api/v1/workspaces` — atomically create workspace and owner membership (`201 Created`, `409` on duplicate slug).
+- `GET /api/v1/workspaces/{workspace_id}` — workspace detail (requires active membership; validates optional `X-Workspace-ID` header match).
+- `PATCH /api/v1/workspaces/{workspace_id}` — update workspace `name` / `default_currency` (`owner`/`admin` only).
+- `GET /api/v1/workspaces/{workspace_id}/members` — list workspace members with co-member profile fields.
+- `PATCH /api/v1/workspaces/{workspace_id}/members/{user_id}` — update non-owner member role or `active`/`suspended` status (`owner`/`admin` only; owner immutable, no self-role-change).
+- `DELETE /api/v1/workspaces/{workspace_id}/members/{user_id}` — remove non-owner member (`204 No Content`, `owner`/`admin` only).
+- `GET /api/v1/workspaces/{workspace_id}/invitations` — list workspace invitations (`owner`/`admin` only; never returns `token_hash`).
+- `POST /api/v1/workspaces/{workspace_id}/invitations` — create hashed-token invitation (`admin`/`manager`/`sales_rep` only, `409` on duplicate active pending invite) and dispatch via Supabase Auth (`502` + rollback if dispatch fails).
+- `POST /api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/revoke` (alias `DELETE .../invitations/{invitation_id}`) — revoke a pending invitation (`owner`/`admin` only).
+- `POST /api/v1/invitations/accept` — accept invitation using `{ "token": "..." }`; requires verified email matching invitation email, pending/unexpired/non-revoked state, and non-conflicting membership.
 
-Supabase Auth handles credentials and sessions. FastAPI handles workspace membership and admin-side invitations.
+Supabase Auth handles credentials and sessions. FastAPI handles JWT verification, workspace membership, RBAC, and admin-side invitations.
 
 ## CRM resources
 

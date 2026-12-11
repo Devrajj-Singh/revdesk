@@ -72,19 +72,33 @@ If the GitHub repo was created with a README or license, reconcile it before pus
      ```
      Open `http://localhost:3000` and confirm the Live System Status panel shows the FastAPI backend as Connected.
 
-### Milestone M1+ (when Auth and PostgreSQL are wired)
+### Milestone M1+ (Auth, PostgreSQL RLS, and Workspaces)
 
-1. Create a disposable Supabase development project or local Supabase stack.
-2. Populate `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_SECRET_KEY`, and `DATABASE_URL` in local `.env` / `.env.local` files.
-3. Apply migrations in `supabase/migrations/` to the disposable development database.
-4. Configure Supabase Auth redirect URLs for local web (`http://localhost:3000/**`) and deployed preview.
+1. Create a disposable Supabase development project (or local Supabase stack) and enable Email auth with confirmation enabled.
+2. In Supabase Auth **URL Configuration**, set Site URL to `http://localhost:3000` and add Redirect URLs:
+   - `http://localhost:3000/auth/callback`
+   - `http://localhost:3000/auth/reset-password`
+   - `http://localhost:3000/invitations/accept`
+3. Apply migrations in strict order to the disposable development database:
+   - `supabase/migrations/0001_revdesk_schema.sql`
+   - `supabase/migrations/0002_identity_workspace_security.sql`
+   - `supabase/manual/runtime-role-template.sql` (after replacing `REPLACE_WITH_A_LONG_RANDOM_SECRET_OUTSIDE_GIT` with a generated password outside Git).
+4. Configure local `.env` / `.env.local` files:
+   - `apps/web/.env.local`: `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+   - `apps/api/.env`: `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_JWT_ISSUER`, `SUPABASE_JWT_AUDIENCE`, `SUPABASE_JWT_ALGORITHMS`, `SUPABASE_SECRET_KEY` (for Auth invitation dispatch), and `DATABASE_URL` pointing to `revdesk_runtime`.
+5. Run real PostgreSQL RLS tests locally against a disposable PostgreSQL 16 instance (matching CI):
+   ```powershell
+   $env:TEST_DATABASE_ADMIN_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres"
+   cd apps/api
+   uv run pytest -v
+   ```
 
 ## Continuous integration (`.github/workflows/ci.yml`)
 
 GitHub Actions runs on every pull request and push to `main` with two independent jobs:
 
-- **`api`**: `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src`, `uv run pytest`.
-- **`web`**: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build`.
+- **`api`**: starts a `postgres:16` service container, runs `uv sync --locked`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src`, and `uv run pytest` (including `tests/security/test_postgres_rls.py` against real PostgreSQL).
+- **`web`**: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm format:check`, and `pnpm build`.
 
 No production secrets are required to pass CI.
 

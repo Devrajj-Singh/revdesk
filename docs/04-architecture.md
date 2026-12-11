@@ -6,9 +6,9 @@ A modular monolith with a separately deployed frontend and API. This is intentio
 
 ## 2. High-level components
 
-- **Next.js web app:** pages, layouts, forms, tables, Kanban pipeline, dashboards, and session-aware UI.
-- **Supabase Auth:** user identity, login, email verification, password recovery, and access-token issuance.
-- **FastAPI application:** authoritative business API, authorization, validation, business services, and OpenAPI schema.
+- **Next.js web app:** pages, layouts, forms, tables, Kanban pipeline, dashboards, and session-aware UI (`src/proxy.ts` in Next.js 16 handles `@supabase/ssr` session refresh and protected route redirects without acting as backend authorization).
+- **Supabase Auth:** user identity, login, email verification, password recovery, PKCE callback exchange, and access-token issuance.
+- **FastAPI application:** authoritative business API, independent JWT verification (`ES256`/`RS256` via JWKS with key-rotation refresh, or explicitly configured `HS256` with `SUPABASE_JWT_SECRET`), centralized RBAC authorization, validation, business services, and OpenAPI schema.
 - **PostgreSQL:** CRM records, tenant ownership, indexes, constraints, and RLS.
 - **AI provider adapter:** server-side interface to one configured LLM provider; no provider credentials in browser.
 - **Redis/Celery worker (V1):** durable CSV imports, webhook retries, and other longer-running jobs.
@@ -39,7 +39,9 @@ A modular monolith with a separately deployed frontend and API. This is intentio
 
 ## 5. Multi-tenant database context
 
-Every tenant-owned table has `workspace_id`. Before a tenant query, the API starts a transaction, validates membership, and sets transaction-local context, for example with PostgreSQL `set_config('app.workspace_id', '<uuid>', true)` and the authenticated `app.user_id`. This context must be set per transaction/request, never as a persistent connection-session setting. Connection-pool reuse must not leak tenant context.
+Every tenant-owned table has `workspace_id`. Before a tenant query, the API starts a transaction, validates membership, and sets transaction-local context with PostgreSQL `set_config('app.workspace_id', '<uuid>', true)` and `set_config('app.user_id', '<uuid>', true)`. This context must be set per transaction/request, never as a persistent connection-session setting. Connection-pool reuse must not leak tenant context.
+
+For pre-workspace bootstrap operations (`GET /api/v1/workspaces`, `GET /api/v1/me`), FastAPI sets `app.user_id` and explicitly clears `app.workspace_id` (`''`), allowing `membership_self_select` and `workspace_member_select` (`0002_identity_workspace_security.sql`) to return only the caller's own active memberships without exposing other workspaces. Once `app.workspace_id` is set for a workspace-scoped request, `private.current_workspace_id() is null` evaluates to false so tenant queries remain strictly confined to that single workspace. Invitation token acceptance uses a minimal, `search_path`-pinned `SECURITY DEFINER` function (`private.lookup_invitation_for_acceptance`) restricted to `revdesk_runtime` solely to resolve `workspace_id` by SHA-256 token hash before locking and accepting the invitation inside a workspace-scoped transaction.
 
 RLS policies use helper functions reading the transaction-local settings and compare them with each row's `workspace_id`. This custom GUC-based pattern is defense in depth against accidental unscoped repository queries; the backend must still authenticate and authorize the user. It is not a substitute for validating membership, and it does not protect against an attacker who has stolen the privileged DB credential and can freely set the GUC. The runtime DB credential must remain server-only and narrowly privileged.
 

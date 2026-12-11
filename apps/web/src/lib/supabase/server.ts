@@ -24,8 +24,32 @@ export async function createServerSupabaseClient() {
             cookieStore.set(name, value, options);
           });
         } catch {
-          // Server Components cannot mutate response cookies; middleware/Route Handlers handle refresh in M1.
+          // Server Components cannot mutate response cookies; proxy.ts handles refresh.
         }
+      },
+    },
+  });
+}
+
+export async function createRouteHandlerSupabaseClient() {
+  const env = getPublicEnv();
+  if (!isSupabaseConfigured(env)) {
+    throw new Error(
+      "Supabase Route Handler client requires NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+    );
+  }
+
+  const cookieStore = await cookies();
+
+  return createServerClient(env.NEXT_PUBLIC_SUPABASE_URL!, env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach(({ name, value, options }) => {
+          cookieStore.set(name, value, options);
+        });
       },
     },
   });

@@ -6,7 +6,7 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
-from revdesk_api.core.security import redact_sensitive_mapping
+from revdesk_api.core.redaction import redact_sensitive_mapping
 
 request_id_ctx: ContextVar[str] = ContextVar("request_id", default="-")
 
