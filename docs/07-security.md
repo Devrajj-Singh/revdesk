@@ -23,19 +23,20 @@ Confidentiality between workspaces, integrity of CRM records, controlled access 
 
 ## Authentication
 
-- Use Supabase Auth for credentials and session lifecycle.
-- FastAPI verifies JWT signature using Supabase JWKS when the project uses asymmetric signing keys. Validate claims such as `iss`, `exp`, and expected audience where configured.
-- If the project uses a shared-secret signing configuration, use the verification method recommended by Supabase; do not assume JWKS contains keys for HS256.
-- Never decode a JWT and trust its claims without verifying the signature.
+- Use Supabase Auth for credentials and session lifecycle (PKCE flow via `@supabase/ssr` and `apps/web/src/proxy.ts`).
+- FastAPI verifies asymmetric JWT signatures (`ES256`/`RS256` allow-listed via `SUPABASE_JWT_ALGORITHMS`) using Supabase JWKS (`SUPABASE_JWKS_URL`) with TTL caching and single-flight refresh once on unknown `kid` for key rotation.
+- Validate `iss`, `aud` (`authenticated`), `exp`, `nbf` (when present), and require a valid UUID `sub`.
+- If a project uses `HS256`, verify only when `HS256` is explicitly enabled in `SUPABASE_JWT_ALGORITHMS` and `SUPABASE_JWT_SECRET` is configured. Never use `NEXT_PUBLIC_SUPABASE_ANON_KEY` or `SUPABASE_SECRET_KEY` as the JWT secret.
+- Never trust the unverified token header `alg` (reject `alg=none` and algorithm confusion) and never decode a JWT without verifying its signature.
+- If JWKS or verification keys are unavailable, fail closed with `503`.
 
 ## Authorization
 
 - Authentication identifies the user; authorization determines what they can do.
-- Resolve active membership from the database for the requested workspace.
-- Enforce role and record ownership/assignment rules at the service layer.
+- Resolve active membership from PostgreSQL for the requested workspace; never trust `user_metadata` or `X-Workspace-ID` alone.
+- Enforce centralized RBAC (`revdesk_api.core.permissions`) in FastAPI dependencies and services: `owner` role is immutable via ordinary member endpoints, admins cannot elevate to `owner` or modify their own role, and invitations cannot grant `owner` and store only SHA-256 `token_hash` digests.
 - Scope every repository query to the current workspace.
-- Use RLS as defense in depth. Default-deny when tenant context is absent.
-- Do not rely on user-editable profile metadata for role claims.
+- Use RLS as defense in depth. Default-deny when tenant context is absent; restrict `SECURITY DEFINER` helpers (such as `private.lookup_invitation_for_acceptance`) with pinned `search_path`, non-runtime owner, and `EXECUTE` granted solely to `revdesk_runtime`.
 
 ## RLS implementation note
 
