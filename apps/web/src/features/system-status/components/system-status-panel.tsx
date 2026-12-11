@@ -211,10 +211,8 @@ export function SystemStatusPanel() {
                 <dt className="font-mono text-xs text-muted-foreground">Supabase Browser/SSR</dt>
                 <dd>
                   <StatusBadge
-                    status={envSummary.supabaseConfigured ? "ok" : "not_implemented"}
-                    labelOverride={
-                      envSummary.supabaseConfigured ? "Configured" : "Optional until M1"
-                    }
+                    status={envSummary.supabaseConfigured ? "ok" : "error"}
+                    labelOverride={envSummary.supabaseConfigured ? "Configured" : "Unconfigured"}
                   />
                 </dd>
               </div>
