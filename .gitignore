@@ -5,12 +5,16 @@
 *.pem
 *.key
 
-# Node
+# Node / Next.js
 node_modules/
 .next/
 out/
 dist/
+build/
 coverage/
+*.tsbuildinfo
+next-env.d.ts
+.pnpm-debug.log*
 
 # Python
 .venv/

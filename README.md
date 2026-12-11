@@ -4,7 +4,7 @@
 
 RevDesk is a multi-tenant B2B CRM for small agencies, consultancies, and service businesses. It centralizes leads, contacts, companies, deals, sales activities, tasks, and pipeline analytics, with human-reviewed AI assistance for lead summaries and follow-up drafting.
 
-> **Project status:** Product definition and architecture baseline. Implementation has not started. All sample organizations, contacts, deal values, analytics, and outcomes in the demo must be clearly labelled fictional/demo data.
+> **Project status:** Milestone M0 engineering foundation complete (`apps/web` and `apps/api` bootstrapped with CI and quality checks; authentication, tenancy, and CRM modules start in M1+). All sample organizations, contacts, deal values, analytics, and outcomes in future demos must be clearly labelled fictional/demo data.
 
 ## Product goals
 
@@ -28,15 +28,19 @@ RevDesk is a multi-tenant B2B CRM for small agencies, consultancies, and service
 ```text
 revdesk/
 ├── apps/
-│   ├── web/                    # Next.js frontend
-│   └── api/                    # FastAPI backend
+│   ├── web/                    # Next.js App Router frontend (M0 foundation)
+│   └── api/                    # FastAPI modular monolith backend (M0 foundation)
 ├── supabase/
+│   ├── manual/                 # Least-privilege runtime DB role template
 │   └── migrations/             # PostgreSQL schema and RLS migrations
 ├── docs/
 │   ├── diagrams/               # Mermaid architecture, data and sequence diagrams
 │   ├── decisions/              # Architecture Decision Records (ADRs)
 │   └── ...                     # PRD, API, security, testing, roadmap, runbooks
-├── .github/                    # Issue and pull-request templates and workflows
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   ├── PULL_REQUEST_TEMPLATE.md
+│   └── workflows/              # Active GitHub Actions CI (ci.yml)
 ├── .env.example
 ├── .gitignore
 └── README.md
@@ -69,6 +73,28 @@ Phase tracker issues:
 - [M7 — Deployment, Security Review & Portfolio Release](https://github.com/Devrajj-Singh/revdesk/issues/39)
 
 Work sequentially. Pick an implementation issue from the current phase, create a short-lived branch using the issue number, and link the issue in the pull request. The `milestone:M0` through `milestone:M7` labels group issues by phase.
+
+## Local setup & quality checks (M0)
+
+Both `apps/web` and `apps/api` run locally without paid services or live Supabase/AI credentials during Milestone M0. See [docs/13-local-setup-and-github.md](docs/13-local-setup-and-github.md), [apps/web/README.md](apps/web/README.md), and [apps/api/README.md](apps/api/README.md) for full Windows/macOS/Linux instructions and troubleshooting.
+
+- **Prerequisites:** Git, Node.js LTS, `pnpm`, Python 3.12+, and `uv`.
+- **Environment:** Copy `.env.example` to `.env` (or app-specific `.env.local` / `.env` files) without committing secrets.
+- **API (`apps/api`):**
+  ```powershell
+  cd apps/api
+  uv sync --locked
+  uv run uvicorn revdesk_api.main:app --reload --port 8000
+  ```
+- **Web (`apps/web`):**
+  ```powershell
+  cd apps/web
+  pnpm install --frozen-lockfile
+  pnpm dev
+  ```
+- **Quality gates:**
+  - API: `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy src`, `uv run pytest`
+  - Web: `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm build`
 
 ## Start here
 
