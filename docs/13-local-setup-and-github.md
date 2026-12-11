@@ -85,7 +85,7 @@ If the GitHub repo was created with a README or license, reconcile it before pus
    - `supabase/manual/runtime-role-template.sql` (after replacing `REPLACE_WITH_A_LONG_RANDOM_SECRET_OUTSIDE_GIT` with a generated password outside Git).
 4. Configure local `.env` / `.env.local` files:
    - `apps/web/.env.local`: `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-   - `apps/api/.env`: `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_JWT_ISSUER`, `SUPABASE_JWT_AUDIENCE`, `SUPABASE_JWT_ALGORITHMS`, `SUPABASE_SECRET_KEY` (for Auth invitation dispatch), and `DATABASE_URL` pointing to `revdesk_runtime`.
+   - `apps/api/.env`: `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_JWT_ISSUER`, `SUPABASE_JWT_AUDIENCE`, `SUPABASE_JWT_ALGORITHMS`, `SUPABASE_SECRET_KEY` (required on the API server for Auth Admin email confirmation checks via `GET /auth/v1/admin/users/{id}` and invitation dispatch — never expose to the browser; if unconfigured or unreachable, invitation acceptance fails closed with `503` and `/api/v1/me` reports `email_verification_status: "unavailable"`), and `DATABASE_URL` pointing to `revdesk_runtime`.
 5. Run real PostgreSQL RLS tests locally against a disposable PostgreSQL 16 instance (matching CI):
    ```powershell
    $env:TEST_DATABASE_ADMIN_URL = "postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/postgres"

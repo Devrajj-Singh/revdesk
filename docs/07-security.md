@@ -30,6 +30,14 @@ Confidentiality between workspaces, integrity of CRM records, controlled access 
 - Never trust the unverified token header `alg` (reject `alg=none` and algorithm confusion) and never decode a JWT without verifying its signature.
 - If JWKS or verification keys are unavailable, fail closed with `503`.
 
+## Trusted Email Verification
+
+- **Authoritative source:** Supabase Auth allows authenticated users to modify `user_metadata` via `supabase.auth.updateUser()`. RevDesk **never** reads `user_metadata` for `email_verified`, roles, or authorization decisions (it is used solely for non-authoritative profile display-name defaults).
+- **Server-side Auth Admin check:** Standard Supabase Auth JWTs do not include a top-level `email_verified` claim by default (unless injected by a server-controlled Custom Access Token Hook or admin-managed `app_metadata`). Therefore, invitation acceptance (`POST /api/v1/invitations/accept`) and `GET /api/v1/me` query `GET {SUPABASE_URL}/auth/v1/admin/users/{user_id}` using the server-only `SUPABASE_SECRET_KEY`, verify that the returned user `id` and normalized `email` match the verified JWT principal, and require a valid non-null `email_confirmed_at` timestamp.
+- **Fail-closed behavior:**
+  - If `SUPABASE_URL` or `SUPABASE_SECRET_KEY` is missing/placeholder, or if the Auth Admin API fails (network error, non-200 HTTP response, or malformed payload), invitation acceptance fails closed with `503` (`email_verification_unavailable`), and `GET /api/v1/me` reports `email_verified: false` with `email_verification_status: "unavailable"`.
+  - If `email_confirmed_at` is `null` or the returned user ID / normalized email mismatches the principal, invitation acceptance rejects with `403` (`email_not_verified` or `email_verification_mismatch`).
+
 ## Authorization
 
 - Authentication identifies the user; authorization determines what they can do.

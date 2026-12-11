@@ -126,6 +126,50 @@ async def test_valid_asymmetric_jwt_is_accepted_and_ignores_metadata_roles() -> 
     assert "role" not in type(principal).model_fields
 
 
+async def test_user_metadata_email_verified_and_missing_claims_fail_closed() -> None:
+    """user_metadata.email_verified=true and omitted claims never mark principal verified."""
+    priv, jwk = _ec_keypair_and_jwk("kid-es-meta")
+    spoofed_token = jwt.encode(
+        _build_claims(
+            sub=str(uuid4()),
+            email="spoof@example.com",
+            email_verified=None,
+            extra={
+                "user_metadata": {
+                    "email_verified": True,
+                    "display_name": "Spoof Attempt",
+                    "role": "owner",
+                },
+            },
+        ),
+        priv,
+        algorithm="ES256",
+        headers={"kid": "kid-es-meta"},
+    )
+    missing_claim_token = jwt.encode(
+        _build_claims(sub=str(uuid4()), email="plain@example.com", email_verified=None),
+        priv,
+        algorithm="ES256",
+        headers={"kid": "kid-es-meta"},
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"keys": [jwk]}))
+    ) as client:
+        jwks_client = SupabaseJWKSClient(
+            jwks_url="https://project.supabase.co/auth/v1/.well-known/jwks.json",
+            http_client=client,
+        )
+        verifier = JwtVerifier(_base_settings(), jwks_client=jwks_client)
+
+        spoofed_principal = await verifier.verify_token(spoofed_token)
+        missing_principal = await verifier.verify_token(missing_claim_token)
+
+    assert spoofed_principal.email_verified is False
+    assert missing_principal.email_verified is False
+    assert spoofed_principal.claims["user_metadata"]["display_name"] == "Spoof Attempt"
+
+
 @pytest.mark.parametrize(
     ("case", "claims_overrides"),
     [

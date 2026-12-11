@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from revdesk_api.api.v1.endpoints.me import get_email_verifier
 from revdesk_api.api.v1.endpoints.workspaces import get_invitation_dispatcher
 from revdesk_api.core.config import Settings
 from revdesk_api.core.security import hash_invitation_token
@@ -34,6 +35,7 @@ from revdesk_api.db.session import get_async_engine, set_transaction_context
 from revdesk_api.integrations.supabase_admin import (
     InvitationDeliveryError,
     InvitationDispatchResult,
+    SupabaseAdminUserVerifier,
 )
 from revdesk_api.main import create_app
 
@@ -242,6 +244,7 @@ async def pg_environment() -> AsyncIterator[dict[str, object]]:
 def _build_api_client(
     runtime_url: str,
     dispatcher: RecordingDispatcher,
+    email_verifier: SupabaseAdminUserVerifier | None = None,
 ) -> httpx.AsyncClient:
     settings = Settings(
         _env_file=None,  # type: ignore[call-arg]
@@ -255,6 +258,8 @@ def _build_api_client(
     )
     app = create_app(settings)
     app.dependency_overrides[get_invitation_dispatcher] = lambda: dispatcher
+    if email_verifier is not None:
+        app.dependency_overrides[get_email_verifier] = lambda: email_verifier
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
         base_url="http://localhost",
@@ -482,6 +487,38 @@ async def test_end_to_end_workspace_invitation_rbac_and_cross_tenant_api(
     assert isinstance(user_c, UUID)
 
     dispatcher = RecordingDispatcher()
+    unverified_user_ids: set[str] = set()
+
+    def auth_admin_handler(request: httpx.Request) -> httpx.Response:
+        target_id = request.url.path.rsplit("/", 1)[-1]
+        emails = {
+            str(user_a): "owner-a@example.com",
+            str(user_b): "member-b@example.com",
+            str(user_c): "outsider-c@example.com",
+        }
+        if target_id not in emails:
+            return httpx.Response(404, json={"error": "not_found"})
+        confirmed_at = None if target_id in unverified_user_ids else "2026-12-10T10:00:00Z"
+        return httpx.Response(
+            200,
+            json={
+                "id": target_id,
+                "email": emails[target_id],
+                "email_confirmed_at": confirmed_at,
+                "user_metadata": {"email_verified": True},
+            },
+        )
+
+    admin_http = httpx.AsyncClient(transport=httpx.MockTransport(auth_admin_handler))
+    email_verifier = SupabaseAdminUserVerifier(
+        settings=Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            app_env="test",
+            supabase_url="https://project.supabase.co",
+            supabase_secret_key="sb_secret_test_admin_key",
+        ),
+        http_client=admin_http,
+    )
 
     token_a = _make_token(user_id=user_a, email="owner-a@example.com", email_verified=True)
     token_b_verified = _make_token(
@@ -489,14 +526,14 @@ async def test_end_to_end_workspace_invitation_rbac_and_cross_tenant_api(
         email="member-b@example.com",
         email_verified=True,
     )
-    token_b_unverified = _make_token(
+    token_b_spoofed = _make_token(
         user_id=user_b,
         email="member-b@example.com",
         email_verified=False,
     )
     token_c = _make_token(user_id=user_c, email="outsider-c@example.com", email_verified=True)
 
-    async with _build_api_client(runtime_url, dispatcher) as client:
+    async with admin_http, _build_api_client(runtime_url, dispatcher, email_verifier) as client:
         me_resp = await client.get("/api/v1/me", headers={"Authorization": f"Bearer {token_a}"})
         assert me_resp.status_code == 200
         assert me_resp.json()["user_id"] == str(user_a)
@@ -588,12 +625,14 @@ async def test_end_to_end_workspace_invitation_rbac_and_cross_tenant_api(
         )
         assert wrong_email_accept.status_code == 403
 
+        unverified_user_ids.add(str(user_b))
         unverified_accept = await client.post(
             "/api/v1/invitations/accept",
-            headers={"Authorization": f"Bearer {token_b_unverified}"},
+            headers={"Authorization": f"Bearer {token_b_spoofed}"},
             json={"token": raw_invite_token},
         )
         assert unverified_accept.status_code == 403
+        unverified_user_ids.remove(str(user_b))
 
         uuid_as_token_accept = await client.post(
             "/api/v1/invitations/accept",

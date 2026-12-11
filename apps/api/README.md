@@ -81,7 +81,7 @@ Copy-Item .env.example .env
 ```
 
 - **Active in M0:** `APP_ENV`, `APP_NAME`, `API_V1_PREFIX`, `WEB_ORIGIN`, `LOG_LEVEL`, `TRUSTED_HOSTS`.
-- **Optional until M1+:** `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`, and `AI_*`. The M0 API boots and passes all tests without live Supabase, PostgreSQL, Redis, or AI provider credentials.
+- **Optional until M1+:** `SUPABASE_URL`, `SUPABASE_JWKS_URL`, `SUPABASE_SECRET_KEY` (required in M1 for authoritative server-side email verification and Auth invitation dispatch; fails closed with `503` on invitation acceptance if unconfigured), `DATABASE_URL`, `REDIS_URL`, and `AI_*`. The M0 `/health` endpoint and unit tests run without live Supabase, PostgreSQL, Redis, or AI provider credentials.
 
 ## Local commands
 

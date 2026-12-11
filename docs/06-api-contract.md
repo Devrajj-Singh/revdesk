@@ -23,7 +23,7 @@ Workspace selection: `X-Workspace-ID: <uuid>` or a workspace-scoped path; the AP
 
 ## Identity, workspaces, and invitations (M1)
 
-- `GET /api/v1/me` — verified principal, synced `profiles` row, and active workspace memberships.
+- `GET /api/v1/me` — verified principal, authoritative `email_verified` + `email_verification_status` (`verified` | `unverified` | `unavailable`), synced `profiles` row, and active workspace memberships.
 - `PATCH /api/v1/me` — update own `display_name` / `avatar_url` (never roles).
 - `GET /api/v1/workspaces` — list active workspaces for the authenticated user.
 - `POST /api/v1/workspaces` — atomically create workspace and owner membership (`201 Created`, `409` on duplicate slug).
@@ -35,7 +35,7 @@ Workspace selection: `X-Workspace-ID: <uuid>` or a workspace-scoped path; the AP
 - `GET /api/v1/workspaces/{workspace_id}/invitations` — list workspace invitations (`owner`/`admin` only; never returns `token_hash`).
 - `POST /api/v1/workspaces/{workspace_id}/invitations` — create hashed-token invitation (`admin`/`manager`/`sales_rep` only, `409` on duplicate active pending invite) and dispatch via Supabase Auth (`502` + rollback if dispatch fails).
 - `POST /api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/revoke` (alias `DELETE .../invitations/{invitation_id}`) — revoke a pending invitation (`owner`/`admin` only).
-- `POST /api/v1/invitations/accept` — accept invitation using `{ "token": "..." }`; requires verified email matching invitation email, pending/unexpired/non-revoked state, and non-conflicting membership.
+- `POST /api/v1/invitations/accept` — accept invitation using `{ "token": "..." }`; requires authoritative Supabase Auth Admin confirmation (`email_confirmed_at` non-null and matching `id`/`email`, failing closed with `503` if Auth Admin verification is unconfigured/unavailable and `403` if unconfirmed or mismatched), pending/unexpired/non-revoked state, and non-conflicting membership.
 
 Supabase Auth handles credentials and sessions. FastAPI handles JWT verification, workspace membership, RBAC, and admin-side invitations.
 

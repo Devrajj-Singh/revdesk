@@ -1,6 +1,7 @@
 """Transactional domain services for profiles, workspaces, memberships, and invitations."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
@@ -26,6 +27,8 @@ from revdesk_api.core.security import (
 from revdesk_api.db.session import set_transaction_context
 from revdesk_api.dependencies.workspace import WorkspaceContext
 from revdesk_api.integrations.supabase_admin import (
+    EmailVerificationChecker,
+    EmailVerificationUnavailableError,
     InvitationDeliveryError,
     InvitationDispatcher,
 )
@@ -103,10 +106,35 @@ def _to_invitation_response(invitation: WorkspaceInvitation) -> InvitationRespon
 class ProfileService:
     """Profile retrieval, synchronization, and self-update service."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        email_verifier: EmailVerificationChecker | None = None,
+    ) -> None:
         self._session = session
+        self._email_verifier = email_verifier
 
     async def get_me(self, principal: AuthenticatedPrincipal) -> MeResponse:
+        email_verified = False
+        verification_status: Literal["verified", "unverified", "unavailable"] = "unavailable"
+
+        if self._email_verifier is not None and principal.email:
+            try:
+                auth_status = await self._email_verifier.verify_user_email(
+                    user_id=principal.user_id,
+                    expected_email=principal.email,
+                )
+            except EmailVerificationUnavailableError:
+                email_verified = False
+                verification_status = "unavailable"
+            else:
+                if auth_status.email_verified and not auth_status.identity_mismatch:
+                    email_verified = True
+                    verification_status = "verified"
+                else:
+                    email_verified = False
+                    verification_status = "unverified"
+
         async with self._session.begin():
             await set_transaction_context(
                 self._session,
@@ -136,7 +164,8 @@ class ProfileService:
             return MeResponse(
                 user_id=principal.user_id,
                 email=principal.email,
-                email_verified=principal.email_verified,
+                email_verified=email_verified,
+                email_verification_status=verification_status,
                 profile=ProfileResponse.model_validate(profile),
                 workspaces=workspaces,
             )
@@ -413,10 +442,12 @@ class InvitationService:
         session: AsyncSession,
         settings: Settings,
         dispatcher: InvitationDispatcher,
+        email_verifier: EmailVerificationChecker | None = None,
     ) -> None:
         self._session = session
         self._settings = settings
         self._dispatcher = dispatcher
+        self._email_verifier = email_verifier
 
     async def list_invitations(self, context: WorkspaceContext) -> list[InvitationResponse]:
         async with context.session.begin():
@@ -533,12 +564,47 @@ class InvitationService:
         principal: AuthenticatedPrincipal,
         raw_token: str,
     ) -> InvitationAcceptResponse:
-        if not principal.email or not principal.email_verified:
+        if not principal.email:
             raise AppError(
                 code="email_not_verified",
                 message="A verified email address is required to accept an invitation",
                 status_code=403,
             )
+
+        if self._email_verifier is None:
+            raise AppError(
+                code="email_verification_unavailable",
+                message="Authoritative email verification service is unavailable",
+                status_code=503,
+            )
+
+        try:
+            auth_status = await self._email_verifier.verify_user_email(
+                user_id=principal.user_id,
+                expected_email=principal.email,
+            )
+        except EmailVerificationUnavailableError as exc:
+            raise AppError(
+                code="email_verification_unavailable",
+                message="Authoritative email verification service is unavailable",
+                status_code=503,
+            ) from exc
+
+        if auth_status.identity_mismatch or auth_status.email is None:
+            raise AppError(
+                code="email_verification_mismatch",
+                message="Authenticated user email could not be matched against Auth records",
+                status_code=403,
+            )
+
+        if not auth_status.email_verified:
+            raise AppError(
+                code="email_not_verified",
+                message="A verified email address is required to accept an invitation",
+                status_code=403,
+            )
+
+        verified_email = auth_status.email
 
         token_hash = hash_invitation_token(raw_token)
         now = datetime.now(tz=UTC)
@@ -595,7 +661,7 @@ class InvitationService:
                     status_code=410,
                 )
 
-            if not constant_time_equals(principal.email.lower(), invitation.email.lower()):
+            if not constant_time_equals(verified_email.lower(), invitation.email.lower()):
                 raise AppError(
                     code="invitation_email_mismatch",
                     message="Authenticated email does not match the invitation email",

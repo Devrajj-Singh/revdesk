@@ -48,7 +48,15 @@ def constant_time_equals(left: str, right: str) -> bool:
 
 
 def _extract_email_verified(claims: Mapping[str, Any]) -> bool:
-    """Determine verified email status without trusting role claims in metadata."""
+    """Extract email verification status only from server-controlled JWT claims.
+
+    ``user_metadata`` is user-editable via Supabase ``auth.updateUser()`` and must
+    never be trusted for security or authorization decisions. Standard Supabase Auth
+    JWTs do not include a top-level ``email_verified`` claim by default unless added
+    by a Custom Access Token Hook; missing claims therefore fail closed (``False``),
+    and privileged operations (such as invitation acceptance) verify ``email_confirmed_at``
+    directly against the Supabase Auth Admin API.
+    """
     top_level = claims.get("email_verified")
     if isinstance(top_level, bool):
         return top_level
@@ -56,10 +64,6 @@ def _extract_email_verified(claims: Mapping[str, Any]) -> bool:
     app_meta = claims.get("app_metadata")
     if isinstance(app_meta, Mapping) and isinstance(app_meta.get("email_verified"), bool):
         return bool(app_meta["email_verified"])
-
-    user_meta = claims.get("user_metadata")
-    if isinstance(user_meta, Mapping) and isinstance(user_meta.get("email_verified"), bool):
-        return bool(user_meta["email_verified"])
 
     return False
 

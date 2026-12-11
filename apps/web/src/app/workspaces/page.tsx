@@ -138,8 +138,20 @@ export default function WorkspacesPage() {
           </p>
         </div>
         {meQuery.data ? (
-          <Badge variant={meQuery.data.email_verified ? "success" : "warning"}>
-            {meQuery.data.email_verified ? "Email verified" : "Email unverified"}
+          <Badge
+            variant={
+              meQuery.data.email_verification_status === "verified" && meQuery.data.email_verified
+                ? "success"
+                : meQuery.data.email_verification_status === "unavailable"
+                  ? "neutral"
+                  : "warning"
+            }
+          >
+            {meQuery.data.email_verification_status === "verified" && meQuery.data.email_verified
+              ? "Email verified"
+              : meQuery.data.email_verification_status === "unavailable"
+                ? "Email verification unavailable"
+                : "Email unverified"}
           </Badge>
         ) : null}
       </div>

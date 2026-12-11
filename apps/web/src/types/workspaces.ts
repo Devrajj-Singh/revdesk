@@ -25,6 +25,7 @@ export interface MeResponse {
   user_id: string;
   email: string | null;
   email_verified: boolean;
+  email_verification_status: "verified" | "unverified" | "unavailable";
   profile: Profile;
   workspaces: WorkspaceMembershipSummary[];
 }

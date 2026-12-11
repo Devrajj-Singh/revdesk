@@ -70,6 +70,7 @@ class MeResponse(BaseModel):
     user_id: UUID
     email: str | None = None
     email_verified: bool
+    email_verification_status: Literal["verified", "unverified", "unavailable"]
     profile: ProfileResponse
     workspaces: list[WorkspaceMembershipSummary]
 
