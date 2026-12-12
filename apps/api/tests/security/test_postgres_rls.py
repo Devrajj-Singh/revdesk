@@ -54,6 +54,7 @@ MIGRATION_0002 = REPO_ROOT / "supabase" / "migrations" / "0002_identity_workspac
 MIGRATION_0003 = (
     REPO_ROOT / "supabase" / "migrations" / "0003_pending_invitations_for_verified_email.sql"
 )
+MIGRATION_0004 = REPO_ROOT / "supabase" / "migrations" / "0004_leads_management.sql"
 RUNTIME_ROLE_SQL = REPO_ROOT / "supabase" / "manual" / "runtime-role-template.sql"
 
 TEST_JWT_SECRET = "test-postgres-rls-hs256-jwt-secret-32b"
@@ -185,7 +186,7 @@ async def pg_environment() -> AsyncIterator[dict[str, object]]:
             )
         )
 
-        for migration_path in (MIGRATION_0001, MIGRATION_0002, MIGRATION_0003):
+        for migration_path in (MIGRATION_0001, MIGRATION_0002, MIGRATION_0003, MIGRATION_0004):
             sql_text = migration_path.read_text(encoding="utf-8")
             for stmt in _split_sql_statements(sql_text):
                 await conn.execute(text(stmt))
@@ -892,3 +893,681 @@ async def test_end_to_end_workspace_invitation_rbac_and_cross_tenant_api(
         )
         assert reinvite_after_cleanup.status_code == 201
         assert re.fullmatch(r"[0-9a-f]{64}", hash_invitation_token(exp_token))
+
+
+async def test_postgres_leads_crud_filters_duplicates_and_rls(
+    pg_environment: dict[str, object],
+) -> None:
+    """Verify public.leads RLS isolation, pool reset, RBAC, filters, duplicates, and archive."""
+    admin_engine = pg_environment["admin_engine"]
+    runtime_engine = pg_environment["runtime_engine"]
+    runtime_url = pg_environment["runtime_url"]
+    user_a = pg_environment["user_a"]
+    user_b = pg_environment["user_b"]
+    user_c = pg_environment["user_c"]
+    assert isinstance(admin_engine, AsyncEngine)
+    assert isinstance(runtime_engine, AsyncEngine)
+    assert isinstance(runtime_url, str)
+    assert isinstance(user_a, UUID)
+    assert isinstance(user_b, UUID)
+    assert isinstance(user_c, UUID)
+
+    dispatcher = RecordingDispatcher()
+
+    def auth_admin_handler(request: httpx.Request) -> httpx.Response:
+        target_id = request.url.path.rsplit("/", 1)[-1]
+        emails = {
+            str(user_a): "owner-a@example.com",
+            str(user_b): "member-b@example.com",
+            str(user_c): "outsider-c@example.com",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "id": target_id,
+                "email": emails[target_id],
+                "email_confirmed_at": "2026-12-10T10:00:00Z",
+            },
+        )
+
+    admin_http = httpx.AsyncClient(transport=httpx.MockTransport(auth_admin_handler))
+    email_verifier = SupabaseAdminUserVerifier(
+        settings=Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            app_env="test",
+            supabase_url="https://project.supabase.co",
+            supabase_secret_key="sb_secret_test_admin_key",
+        ),
+        http_client=admin_http,
+    )
+
+    token_a = _make_token(user_id=user_a, email="owner-a@example.com", email_verified=True)
+    token_b = _make_token(user_id=user_b, email="member-b@example.com", email_verified=True)
+    token_c = _make_token(user_id=user_c, email="outsider-c@example.com", email_verified=True)
+
+    ws_a = uuid4()
+    ws_b = uuid4()
+    async with admin_engine.begin() as conn:
+        for uid, name in ((user_a, "Owner A"), (user_b, "Rep B"), (user_c, "Owner C")):
+            await conn.execute(
+                text(
+                    "INSERT INTO public.profiles (id, display_name) VALUES (:id, :name) "
+                    "ON CONFLICT (id) DO NOTHING"
+                ),
+                {"id": uid, "name": name},
+            )
+        await conn.execute(
+            text(
+                "INSERT INTO public.workspaces (id, name, slug, created_by) "
+                "VALUES (:ws_a, 'Workspace A', :slug_a, :u_a), "
+                "       (:ws_b, 'Workspace B', :slug_b, :u_c)"
+            ),
+            {
+                "ws_a": ws_a,
+                "ws_b": ws_b,
+                "slug_a": f"leads-a-{ws_a.hex[:8]}",
+                "slug_b": f"leads-b-{ws_b.hex[:8]}",
+                "u_a": user_a,
+                "u_c": user_c,
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO public.workspace_memberships (workspace_id, user_id, role, status) "
+                "VALUES (:ws_a, :u_a, 'owner', 'active'), "
+                "       (:ws_a, :u_b, 'sales_rep', 'active'), "
+                "       (:ws_b, :u_c, 'owner', 'active')"
+            ),
+            {"ws_a": ws_a, "ws_b": ws_b, "u_a": user_a, "u_b": user_b, "u_c": user_c},
+        )
+
+    async with admin_http, _build_api_client(runtime_url, dispatcher, email_verifier) as client:
+        # Owner A creates a lead in Workspace A.
+        create_a1 = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={
+                "first_name": "Elena",
+                "last_name": "Rostova",
+                "email": "Elena@TargetCo.COM ",
+                "phone": "+1 (415) 555-0142",
+                "company_name": "TargetCo",
+                "job_title": "VP Revenue",
+                "source": "inbound",
+                "status": "new",
+                "notes": "Inbound enterprise request",
+            },
+        )
+        assert create_a1.status_code == 201
+        lead_a1 = create_a1.json()["lead"]
+        assert lead_a1["full_name"] == "Elena Rostova"
+        assert lead_a1["email"] == "elena@targetco.com"
+        assert lead_a1["assigned_to"] == str(user_a)
+        assert create_a1.json()["duplicate_candidates"] == []
+
+        # Owner C creates a lead in Workspace B with the exact same email & phone.
+        create_b1 = await client.post(
+            f"/api/v1/workspaces/{ws_b}/leads",
+            headers={"Authorization": f"Bearer {token_c}"},
+            json={
+                "full_name": "Elena Duplicate Other Tenant",
+                "email": "elena@targetco.com",
+                "phone": "1-415-555-0142",
+                "company_name": "Other Tenant Co",
+                "source": "website",
+            },
+        )
+        assert create_b1.status_code == 201
+        lead_b1_id = create_b1.json()["lead"]["id"]
+        # Cross-workspace isolation: Workspace B creation must NOT detect Workspace A's lead.
+        assert create_b1.json()["duplicate_candidates"] == []
+
+        # Sales Rep B runs duplicate preflight in Workspace A -> sees Workspace A match only.
+        dup_check_b = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads/duplicate-check",
+            headers={"Authorization": f"Bearer {token_b}"},
+            json={"email": "ELENA@targetco.com", "phone": "14155550142"},
+        )
+        assert dup_check_b.status_code == 200
+        dup_items_b = dup_check_b.json()
+        assert len(dup_items_b) == 1
+        assert dup_items_b[0]["accessible"] is False
+        assert dup_items_b[0]["id"] is None
+        assert dup_items_b[0]["email"] is None
+        assert sorted(dup_items_b[0]["matched_on"]) == ["email", "phone"]
+
+        # Sales Rep B creates a second lead in Workspace A using the formatted phone (allowed).
+        create_a2 = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_b}"},
+            json={
+                "full_name": "Marcus Vance",
+                "email": "marcus@acme-alpha.io",
+                "phone": "14155550142",
+                "company_name": "Alpha Labs",
+                "source": "referral",
+                "status": "working",
+            },
+        )
+        assert create_a2.status_code == 201
+        lead_a2 = create_a2.json()["lead"]
+        assert lead_a2["assigned_to"] == str(user_b)
+        assert len(create_a2.json()["duplicate_candidates"]) == 1
+        assert create_a2.json()["duplicate_candidates"][0]["matched_on"] == ["phone"]
+
+        # Owner A creates a third unassigned lead for filter/pagination tests.
+        create_a3 = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={
+                "full_name": "Zara Chen",
+                "email": "zara@beta-sys.com",
+                "company_name": "Beta Systems",
+                "source": "outbound",
+                "status": "qualified",
+                "assigned_to": None,
+            },
+        )
+        assert create_a3.status_code == 201
+        lead_a3 = create_a3.json()["lead"]
+        assert lead_a3["assigned_to"] is None
+
+        # Sales Rep B cannot read Owner A's lead detail or list other reps' leads.
+        rep_get_a1 = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a1['id']}",
+            headers={"Authorization": f"Bearer {token_b}"},
+        )
+        assert rep_get_a1.status_code == 403
+
+        rep_list = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_b}"},
+        )
+        assert rep_list.status_code == 200
+        assert [item["id"] for item in rep_list.json()["items"]] == [lead_a2["id"]]
+
+        # Search, filters, sorting, and pagination on Owner A side.
+        search_resp = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads?search=TargetCo",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert search_resp.status_code == 200
+        assert [item["id"] for item in search_resp.json()["items"]] == [lead_a1["id"]]
+
+        filter_status = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads?status=working&source=referral",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert filter_status.status_code == 200
+        assert [item["id"] for item in filter_status.json()["items"]] == [lead_a2["id"]]
+
+        filter_unassigned = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads?unassigned=true",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert filter_unassigned.status_code == 200
+        assert [item["id"] for item in filter_unassigned.json()["items"]] == [lead_a3["id"]]
+
+        page_1 = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads?sort_by=full_name&sort_dir=asc&page=1&page_size=2",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert page_1.status_code == 200
+        assert page_1.json()["total"] == 3
+        assert page_1.json()["total_pages"] == 2
+        assert [item["full_name"] for item in page_1.json()["items"]] == [
+            "Elena Rostova",
+            "Marcus Vance",
+        ]
+
+        page_2 = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads?sort_by=full_name&sort_dir=asc&page=2&page_size=2",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert page_2.status_code == 200
+        assert [item["full_name"] for item in page_2.json()["items"]] == ["Zara Chen"]
+
+        # Valid status transition succeeds; invalid revert fails with 422.
+        patch_valid = await client.patch(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a1['id']}",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"status": "working", "notes": "Qualified budget call booked"},
+        )
+        assert patch_valid.status_code == 200
+        assert patch_valid.json()["lead"]["status"] == "working"
+
+        patch_invalid = await client.patch(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a1['id']}",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"status": "new"},
+        )
+        assert patch_invalid.status_code == 422
+        assert patch_invalid.json()["error"]["code"] == "invalid_status_transition"
+
+        # Assignment: owner can reassign to active member B, but not to non-member C.
+        assign_member = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a3['id']}/assign",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"assigned_to": str(user_b)},
+        )
+        assert assign_member.status_code == 200
+        assert assign_member.json()["assigned_to"] == str(user_b)
+
+        assign_non_member = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a3['id']}/assign",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"assigned_to": str(user_c)},
+        )
+        assert assign_non_member.status_code == 422
+        assert assign_non_member.json()["error"]["code"] == "invalid_assignee"
+
+        # Archiving preserves row, hides from default list, excludes duplicates, and blocks edits.
+        archive_resp = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a1['id']}/archive",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert archive_resp.status_code == 200
+        assert archive_resp.json()["archived_at"] is not None
+
+        default_list = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert default_list.status_code == 200
+        assert default_list.json()["total"] == 2
+
+        archived_list = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads?include_archived=true",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert archived_list.status_code == 200
+        assert archived_list.json()["total"] == 3
+
+        dup_after_archive = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads/duplicate-check",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"email": "elena@targetco.com"},
+        )
+        assert dup_after_archive.status_code == 200
+        assert dup_after_archive.json() == []
+
+        edit_archived = await client.patch(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_a1['id']}",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"company_name": "Frozen"},
+        )
+        assert edit_archived.status_code == 409
+
+        # Cross-workspace API denial checks.
+        outsider_access = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_c}"},
+        )
+        assert outsider_access.status_code == 403
+
+        cross_ws_record = await client.get(
+            f"/api/v1/workspaces/{ws_a}/leads/{lead_b1_id}",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert cross_ws_record.status_code == 404
+
+    # Direct PostgreSQL RLS verification with revdesk_runtime connection pool.
+    runtime_session_factory = async_sessionmaker(runtime_engine, expire_on_commit=False)
+
+    async with runtime_session_factory() as session:
+        # Missing workspace context returns 0 rows and rejects direct inserts via RLS.
+        async with session.begin():
+            count_missing = (
+                await session.execute(text("SELECT count(*) FROM public.leads"))
+            ).scalar_one()
+            assert count_missing == 0
+
+        async with session.begin():
+            await set_transaction_context(session, user_id=user_a, workspace_id=ws_a)
+            ws_a_rows = (
+                await session.execute(text("SELECT id, workspace_id FROM public.leads"))
+            ).all()
+            assert len(ws_a_rows) == 3
+            assert all(row.workspace_id == ws_a for row in ws_a_rows)
+
+            # Writing a Workspace B row inside a Workspace A transaction fails RLS WITH CHECK.
+            savepoint = await session.begin_nested()
+            with pytest.raises(DBAPIError):
+                await session.execute(
+                    text(
+                        "INSERT INTO public.leads (id, workspace_id, full_name, created_by) "
+                        "VALUES (:id, :ws_b, 'Forged Cross-Tenant', :u_a)"
+                    ),
+                    {"id": uuid4(), "ws_b": ws_b, "u_a": user_a},
+                )
+            await savepoint.rollback()
+
+        # Pooled connection reuse immediately after commit must not leak ws_a context.
+        async with session.begin():
+            leaked_setting = (
+                await session.execute(text("SELECT current_setting('app.workspace_id', true)"))
+            ).scalar_one()
+            assert leaked_setting in (None, "")
+            count_after_pool_reuse = (
+                await session.execute(text("SELECT count(*) FROM public.leads"))
+            ).scalar_one()
+            assert count_after_pool_reuse == 0
+
+
+async def test_postgres_leads_security_assignments_transitions_and_rep_rbac(
+    pg_environment: dict[str, object],
+) -> None:
+    """Verify real-auth/DB rejections for invalid transitions, inactive assignees, and rep RBAC."""
+    admin_engine = pg_environment["admin_engine"]
+    runtime_url = pg_environment["runtime_url"]
+    user_a = pg_environment["user_a"]
+    user_b = pg_environment["user_b"]
+    user_c = pg_environment["user_c"]
+    assert isinstance(admin_engine, AsyncEngine)
+    assert isinstance(runtime_url, str)
+    assert isinstance(user_a, UUID)
+    assert isinstance(user_b, UUID)
+    assert isinstance(user_c, UUID)
+
+    user_suspended = uuid4()
+    user_invited = uuid4()
+    ws_a = uuid4()
+    ws_b = uuid4()
+    converted_lead_id = uuid4()
+
+    dispatcher = RecordingDispatcher()
+
+    def auth_admin_handler(request: httpx.Request) -> httpx.Response:
+        target_id = request.url.path.rsplit("/", 1)[-1]
+        emails = {
+            str(user_a): "owner-a@example.com",
+            str(user_b): "member-b@example.com",
+            str(user_c): "outsider-c@example.com",
+            str(user_suspended): "suspended@example.com",
+            str(user_invited): "invited@example.com",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "id": target_id,
+                "email": emails[target_id],
+                "email_confirmed_at": "2026-12-10T10:00:00Z",
+            },
+        )
+
+    admin_http = httpx.AsyncClient(transport=httpx.MockTransport(auth_admin_handler))
+    email_verifier = SupabaseAdminUserVerifier(
+        settings=Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            app_env="test",
+            supabase_url="https://project.supabase.co",
+            supabase_secret_key="sb_secret_test_admin_key",
+        ),
+        http_client=admin_http,
+    )
+
+    token_a = _make_token(user_id=user_a, email="owner-a@example.com", email_verified=True)
+    token_b = _make_token(user_id=user_b, email="member-b@example.com", email_verified=True)
+
+    async with admin_engine.begin() as conn:
+        for uid, email, display in (
+            (user_suspended, "suspended@example.com", "Suspended Rep"),
+            (user_invited, "invited@example.com", "Invited User"),
+        ):
+            await conn.execute(
+                text("INSERT INTO auth.users (id, email) VALUES (:id, :email)"),
+                {"id": uid, "email": email},
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO public.profiles (id, display_name) VALUES (:id, :name) "
+                    "ON CONFLICT (id) DO NOTHING"
+                ),
+                {"id": uid, "name": display},
+            )
+
+        for uid, display in ((user_a, "Owner A"), (user_b, "Rep B"), (user_c, "Owner C")):
+            await conn.execute(
+                text(
+                    "INSERT INTO public.profiles (id, display_name) VALUES (:id, :name) "
+                    "ON CONFLICT (id) DO NOTHING"
+                ),
+                {"id": uid, "name": display},
+            )
+
+        await conn.execute(
+            text(
+                "INSERT INTO public.workspaces (id, name, slug, created_by) "
+                "VALUES (:ws_a, 'Workspace A', :slug_a, :u_a), "
+                "       (:ws_b, 'Workspace B', :slug_b, :u_c)"
+            ),
+            {
+                "ws_a": ws_a,
+                "ws_b": ws_b,
+                "slug_a": f"sec-a-{ws_a.hex[:8]}",
+                "slug_b": f"sec-b-{ws_b.hex[:8]}",
+                "u_a": user_a,
+                "u_c": user_c,
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO public.workspace_memberships (workspace_id, user_id, role, status) "
+                "VALUES (:ws_a, :u_a, 'owner', 'active'), "
+                "       (:ws_a, :u_b, 'sales_rep', 'active'), "
+                "       (:ws_a, :u_susp, 'sales_rep', 'suspended'), "
+                "       (:ws_b, :u_c, 'owner', 'active')"
+            ),
+            {
+                "ws_a": ws_a,
+                "ws_b": ws_b,
+                "u_a": user_a,
+                "u_b": user_b,
+                "u_susp": user_suspended,
+                "u_c": user_c,
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO public.workspace_invitations "
+                "(workspace_id, email, role, invited_by, status, expires_at, token_hash) "
+                "VALUES (:ws_a, 'invited@example.com', 'sales_rep', :u_a, 'pending', "
+                "        :expires_at, :token_hash)"
+            ),
+            {
+                "ws_a": ws_a,
+                "u_a": user_a,
+                "expires_at": datetime.now(tz=UTC) + timedelta(days=3),
+                "token_hash": hash_invitation_token("pending-invite-user-token-001"),
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO public.leads "
+                "(id, workspace_id, full_name, status, assigned_to, created_by, converted_at) "
+                "VALUES (:id, :ws_a, 'Converted Prospect', 'converted', :u_a, :u_a, :converted_at)"
+            ),
+            {
+                "id": converted_lead_id,
+                "ws_a": ws_a,
+                "u_a": user_a,
+                "converted_at": datetime.now(tz=UTC),
+            },
+        )
+
+    async with admin_http, _build_api_client(runtime_url, dispatcher, email_verifier) as client:
+        # 1. Invalid status transitions via HTTP API (without dependency overrides).
+        owner_create = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"full_name": "Owner Lead", "status": "new"},
+        )
+        assert owner_create.status_code == 201
+        owner_lead_id = UUID(owner_create.json()["lead"]["id"])
+
+        for bad_status, expected_code in (
+            ("unsupported_stage", "validation_error"),
+            ("converted", "validation_error"),
+        ):
+            bad_post = await client.post(
+                f"/api/v1/workspaces/{ws_a}/leads",
+                headers={"Authorization": f"Bearer {token_a}"},
+                json={"full_name": "Rejected Create Lead", "status": bad_status},
+            )
+            assert bad_post.status_code == 422
+            assert bad_post.json()["error"]["code"] == expected_code
+
+        for bad_patch_payload, expected_code in (
+            ({"status": "unsupported_stage"}, "validation_error"),
+            ({"status": None}, "validation_error"),
+            ({"status": "converted"}, "invalid_status_transition"),
+        ):
+            bad_patch = await client.patch(
+                f"/api/v1/workspaces/{ws_a}/leads/{owner_lead_id}",
+                headers={"Authorization": f"Bearer {token_a}"},
+                json=bad_patch_payload,
+            )
+            assert bad_patch.status_code == 422
+            assert bad_patch.json()["error"]["code"] == expected_code
+
+        move_unqualified = await client.patch(
+            f"/api/v1/workspaces/{ws_a}/leads/{owner_lead_id}",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"status": "unqualified"},
+        )
+        assert move_unqualified.status_code == 200
+        assert move_unqualified.json()["lead"]["status"] == "unqualified"
+
+        unqualified_to_qualified = await client.patch(
+            f"/api/v1/workspaces/{ws_a}/leads/{owner_lead_id}",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"status": "qualified"},
+        )
+        assert unqualified_to_qualified.status_code == 422
+        assert unqualified_to_qualified.json()["error"]["code"] == "invalid_status_transition"
+
+        edit_converted = await client.patch(
+            f"/api/v1/workspaces/{ws_a}/leads/{converted_lead_id}",
+            headers={"Authorization": f"Bearer {token_a}"},
+            json={"status": "working"},
+        )
+        assert edit_converted.status_code == 422
+        assert edit_converted.json()["error"]["code"] == "lead_already_converted"
+
+        # 2. Invalid assignments: suspended member, invited (pending) user, and cross-ws non-member.
+        for target_id, label in (
+            (user_suspended, "Suspended Target"),
+            (user_invited, "Invited Target"),
+            (user_c, "Cross Workspace Target"),
+        ):
+            bad_post_assign = await client.post(
+                f"/api/v1/workspaces/{ws_a}/leads",
+                headers={"Authorization": f"Bearer {token_a}"},
+                json={"full_name": label, "assigned_to": str(target_id)},
+            )
+            assert bad_post_assign.status_code == 422
+            assert bad_post_assign.json()["error"]["code"] == "invalid_assignee"
+
+            bad_patch_assign = await client.patch(
+                f"/api/v1/workspaces/{ws_a}/leads/{owner_lead_id}",
+                headers={"Authorization": f"Bearer {token_a}"},
+                json={"assigned_to": str(target_id)},
+            )
+            assert bad_patch_assign.status_code == 422
+            assert bad_patch_assign.json()["error"]["code"] == "invalid_assignee"
+
+            bad_endpoint_assign = await client.post(
+                f"/api/v1/workspaces/{ws_a}/leads/{owner_lead_id}/assign",
+                headers={"Authorization": f"Bearer {token_a}"},
+                json={"assigned_to": str(target_id)},
+            )
+            assert bad_endpoint_assign.status_code == 422
+            assert bad_endpoint_assign.json()["error"]["code"] == "invalid_assignee"
+
+        # 3. Sales Rep authorization bypass attempts using real JWT and Postgres (no overrides).
+        rep_create_own = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_b}"},
+            json={"full_name": "Rep Own Lead"},
+        )
+        assert rep_create_own.status_code == 201
+        rep_lead_id = UUID(rep_create_own.json()["lead"]["id"])
+        assert rep_create_own.json()["lead"]["assigned_to"] == str(user_b)
+
+        # Sales rep cannot create a lead assigned to another member.
+        rep_create_for_owner = await client.post(
+            f"/api/v1/workspaces/{ws_a}/leads",
+            headers={"Authorization": f"Bearer {token_b}"},
+            json={"full_name": "Unauthorized Rep Delegation", "assigned_to": str(user_a)},
+        )
+        assert rep_create_for_owner.status_code == 403
+        assert rep_create_for_owner.json()["error"]["code"] == "forbidden"
+
+        # Sales rep cannot reassign or unassign own lead or teammate's lead via POST /assign.
+        for target_lead_id, payload in (
+            (rep_lead_id, {"assigned_to": str(user_a)}),
+            (rep_lead_id, {"assigned_to": None}),
+            (owner_lead_id, {"assigned_to": str(user_b)}),
+        ):
+            assign_attempt = await client.post(
+                f"/api/v1/workspaces/{ws_a}/leads/{target_lead_id}/assign",
+                headers={"Authorization": f"Bearer {token_b}"},
+                json=payload,
+            )
+            assert assign_attempt.status_code == 403
+            assert assign_attempt.json()["error"]["code"] == "forbidden"
+
+        # Sales rep cannot bypass /assign via PATCH on own lead or teammate's lead.
+        for target_lead_id, payload in (
+            (rep_lead_id, {"assigned_to": str(user_a)}),
+            (rep_lead_id, {"assigned_to": None}),
+            (owner_lead_id, {"assigned_to": str(user_b)}),
+        ):
+            patch_assign_attempt = await client.patch(
+                f"/api/v1/workspaces/{ws_a}/leads/{target_lead_id}",
+                headers={"Authorization": f"Bearer {token_b}"},
+                json=payload,
+            )
+            assert patch_assign_attempt.status_code == 403
+            assert patch_assign_attempt.json()["error"]["code"] == "forbidden"
+
+    # Verify database rows remained completely unchanged after all rejected requests.
+    async with admin_engine.connect() as conn:
+        owner_row = (
+            await conn.execute(
+                text("SELECT status, assigned_to FROM public.leads WHERE id = :id"),
+                {"id": owner_lead_id},
+            )
+        ).one()
+        assert owner_row == ("unqualified", user_a)
+
+        converted_row = (
+            await conn.execute(
+                text("SELECT status FROM public.leads WHERE id = :id"),
+                {"id": converted_lead_id},
+            )
+        ).one()
+        assert converted_row[0] == "converted"
+
+        rep_row = (
+            await conn.execute(
+                text("SELECT assigned_to FROM public.leads WHERE id = :id"),
+                {"id": rep_lead_id},
+            )
+        ).one()
+        assert rep_row[0] == user_b
+
+        rejected_rows = (
+            await conn.execute(
+                text(
+                    "SELECT count(*) FROM public.leads "
+                    "WHERE workspace_id = :ws_a "
+                    "  AND full_name IN ("
+                    "    'Rejected Create Lead', 'Suspended Target', 'Invited Target', "
+                    "    'Cross Workspace Target', 'Unauthorized Rep Delegation'"
+                    "  )"
+                ),
+                {"ws_a": ws_a},
+            )
+        ).scalar_one()
+        assert rejected_rows == 0
