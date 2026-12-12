@@ -44,9 +44,30 @@ Supabase Auth handles credentials and sessions. FastAPI handles JWT verification
 
 ## CRM resources
 
-- `GET|POST /leads`
-- `GET|PATCH|DELETE /leads/{lead_id}` (delete means archive in the initial product)
-- `POST /leads/{lead_id}/assign`
+### Lead Management (M2 Issue #11 — workspace-scoped)
+
+All Lead endpoints require valid bearer authentication and verified active membership in `{workspace_id}` via `get_workspace_context` (with transaction-local PostgreSQL RLS context).
+
+- `GET /api/v1/workspaces/{workspace_id}/leads` — server-side list/search/filter/sort/paginate leads (`owner`/`admin`/`manager` read all workspace leads; `sales_rep` reads only leads assigned to or created by them).
+  - Query parameters:
+    - `search` (`max_length=120`, matches `full_name`, `email`, `phone`, `company_name`, `job_title`, escaping `LIKE` wildcards)
+    - `status` (`new` | `working` | `qualified` | `unqualified` | `converted`)
+    - `source` (`manual` | `website` | `inbound` | `referral` | `outbound` | `event` | `partner` | `api` | `csv_import` | `other`)
+    - `assigned_to` (`uuid`) and/or `unassigned` (`bool`)
+    - `created_from` / `created_to` (`ISO-8601 datetime`, `422 invalid_date_range` if `created_from > created_to`)
+    - `include_archived` (`bool`, default `false`)
+    - `sort_by` (`created_at` | `updated_at` | `full_name` | `company_name` | `status` | `source`, default `created_at`)
+    - `sort_dir` (`asc` | `desc`, default `desc`)
+    - `page` (`1..10000`, default `1`), `page_size` (`1..100`, default `25`)
+  - Returns `{ items, total, page, page_size, total_pages }`.
+- `POST /api/v1/workspaces/{workspace_id}/leads` — create lead (`201 Created`); returns `{ lead, duplicate_candidates }`. Requires `RECORDS_CREATE`, rejects `status="converted"` (`422`), validates `assigned_to` is an active workspace member (`422 invalid_assignee`) and requires `LEADS_ASSIGN` (`owner`/`admin`/`manager`) when assigning to someone else, never auto-merges duplicates.
+- `POST /api/v1/workspaces/{workspace_id}/leads/duplicate-check` — preflight duplicate check for `{ email?, phone?, exclude_lead_id? }` returning non-archived workspace matches with `matched_on: ("email" | "phone")[]` and `accessible` boolean (masks teammate PII when caller is `sales_rep`).
+- `GET /api/v1/workspaces/{workspace_id}/leads/{lead_id}` — lead detail + workspace duplicate candidates (`403` for `sales_rep` on unowned teammate lead, `404` if missing/other workspace).
+- `PATCH /api/v1/workspaces/{workspace_id}/leads/{lead_id}` — update lead fields, enforce status transitions (`422 invalid_status_transition` / `lead_already_converted`), validate `assigned_to` changes (`403` without `LEADS_ASSIGN`, `422 invalid_assignee`), reject edits to archived leads (`409 lead_archived`). Returns `{ lead, duplicate_candidates }`.
+- `POST /api/v1/workspaces/{workspace_id}/leads/{lead_id}/assign` — assign/reassign or unassign (`assigned_to: null`) lead (`LEADS_ASSIGN`: `owner`/`admin`/`manager` only; `422 invalid_assignee` for non-members/suspended users; `409 lead_archived` if archived).
+- `POST /api/v1/workspaces/{workspace_id}/leads/{lead_id}/archive` (alias `DELETE /api/v1/workspaces/{workspace_id}/leads/{lead_id}`) — soft-archive lead by setting `archived_at` while preserving historical database records (`409 lead_archived` if already archived).
+
+### Planned future CRM endpoints (M2 #12–#14+)
 - `POST /leads/{lead_id}/convert`
 - `POST /leads/import/preview`
 - `POST /leads/import/commit`
@@ -83,10 +104,12 @@ Webhook event envelope includes unique `event_id`, `event_type`, `created_at`, a
 
 ```json
 {
-  "name": "Taylor Morgan",
+  "first_name": "Taylor",
+  "last_name": "Morgan",
   "email": "taylor@example.test",
   "phone": "+1-555-0100",
   "company_name": "Northstar Studio",
+  "job_title": "VP Marketing",
   "source": "website",
   "notes": "Requested a discovery call"
 }

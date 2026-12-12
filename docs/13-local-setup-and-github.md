@@ -72,7 +72,7 @@ If the GitHub repo was created with a README or license, reconcile it before pus
      ```
      Open `http://localhost:3000` and confirm the Live System Status panel shows the FastAPI backend as Connected.
 
-### Milestone M1+ (Auth, PostgreSQL RLS, and Workspaces)
+### Milestone M1+ / M2+ (Auth, PostgreSQL RLS, Workspaces, and Leads)
 
 1. Create a disposable Supabase development project (or local Supabase stack) and enable Email auth with confirmation enabled.
 2. In Supabase Auth **URL Configuration**, set Site URL to `http://localhost:3000` and add Redirect URLs (use wildcards on routes that carry query parameters such as `?next=` or `?token=`):
@@ -83,6 +83,7 @@ If the GitHub repo was created with a README or license, reconcile it before pus
    - `supabase/migrations/0001_revdesk_schema.sql`
    - `supabase/migrations/0002_identity_workspace_security.sql`
    - `supabase/migrations/0003_pending_invitations_for_verified_email.sql`
+   - `supabase/migrations/0004_leads_management.sql`
    - `supabase/manual/runtime-role-template.sql` (after replacing `REPLACE_WITH_A_LONG_RANDOM_SECRET_OUTSIDE_GIT` with a generated password outside Git).
 4. Configure local `.env` / `.env.local` files:
    - `apps/web/.env.local`: `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
