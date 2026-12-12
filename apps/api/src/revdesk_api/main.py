@@ -78,6 +78,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "path": request.url.path,
                 "status_code": response.status_code,
                 "duration_ms": duration_ms,
+                "user_id": getattr(request.state, "user_id", None),
+                "workspace_id": getattr(request.state, "workspace_id", None),
             },
         )
         return response

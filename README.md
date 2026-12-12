@@ -4,7 +4,7 @@
 
 RevDesk is a multi-tenant B2B CRM for small agencies, consultancies, and service businesses. It centralizes leads, contacts, companies, deals, sales activities, tasks, and pipeline analytics, with human-reviewed AI assistance for lead summaries and follow-up drafting.
 
-> **Project status:** Milestone M0 engineering foundation complete (`apps/web` and `apps/api` bootstrapped with CI and quality checks; authentication, tenancy, and CRM modules start in M1+). All sample organizations, contacts, deal values, analytics, and outcomes in future demos must be clearly labelled fictional/demo data.
+> **Project status:** Milestone M1 (Identity, Workspaces & Tenant Security) implemented on top of M0 (`apps/web` Supabase Auth/workspaces UI, `apps/api` JWT verification/RBAC/workspaces/invitations, and PostgreSQL RLS tests; CRM records start in M2+). All sample organizations, contacts, deal values, analytics, and outcomes in future demos must be clearly labelled fictional/demo data.
 
 ## Product goals
 

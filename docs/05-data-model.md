@@ -51,4 +51,11 @@
 
 ## Data migration
 
-Use Supabase SQL migrations as the source of truth. Never modify production schema manually. Use deterministic seeds for demo data and separate them from production migrations. See `supabase/migrations/0001_revdesk_schema.sql` and `docs/diagrams/data-model.mmd`.
+Use Supabase SQL migrations as the source of truth in strict numeric order:
+
+1. `supabase/migrations/0001_revdesk_schema.sql` — core schema, composite tenant foreign keys, `private.current_workspace_id()` / `private.current_user_id()`, and baseline fail-closed RLS policies.
+2. `supabase/migrations/0002_identity_workspace_security.sql` — additive M1 changes: `workspace_invitations.token_hash` (unique partial index), `accepted_by`, `revoked_at`, `updated_at`, normalized email constraint, pre-workspace bootstrap RLS policies (`membership_self_select`, `workspace_member_select`), co-member profile visibility (`profile_workspace_member_select`), and restricted `private.lookup_invitation_for_acceptance(text)` helper.
+3. `supabase/migrations/0003_pending_invitations_for_verified_email.sql` — additive M1 `SECURITY DEFINER` helpers (`private.list_pending_invitations_for_verified_email(text)` and `private.lookup_invitation_for_acceptance_by_id(uuid, text)`) granted solely to `revdesk_runtime` so verified users can list and accept pending invitations even when an initial email link OTP was already consumed or an Auth account already existed.
+4. `supabase/manual/runtime-role-template.sql` — manual least-privilege `revdesk_runtime` role setup executed by a privileged administrator outside Git credentials.
+
+Never modify production schema manually or rewrite already-applied migrations. Use deterministic seeds for demo data and separate them from production migrations. See `docs/diagrams/data-model.mmd`.

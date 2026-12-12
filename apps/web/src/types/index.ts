@@ -8,3 +8,17 @@ export type {
   ReadinessCheckStatus,
   ReadinessResponse,
 } from "./api";
+export type {
+  InvitableRole,
+  Invitation,
+  InvitationAcceptResponse,
+  InvitationCreateResponse,
+  InvitationStatus,
+  MembershipStatus,
+  MeResponse,
+  Profile,
+  WorkspaceDetail,
+  WorkspaceMember,
+  WorkspaceMembershipSummary,
+  WorkspaceRole,
+} from "./workspaces";

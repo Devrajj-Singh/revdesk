@@ -12,8 +12,9 @@ Never use copied real customer or freelancer-client data as demo seed data.
 
 - Use `.env.example` to document variable names only.
 - Keep web-public Supabase URL and publishable/anon key limited to the frontend as intended by Supabase.
-- Keep `DATABASE_URL`, Supabase secret key, AI provider key, signing/encryption keys, and Redis credentials backend-only.
-- Use separate credentials for migrations and runtime access.
+- Keep `DATABASE_URL` (using the least-privilege `revdesk_runtime` role), `SUPABASE_SECRET_KEY`, `SUPABASE_JWT_SECRET`, AI provider keys, signing/encryption keys, and Redis credentials backend-only.
+- Use separate credentials for migrations/admin scripts and runtime access (`revdesk_runtime` must not own tables or hold `BYPASSRLS`).
+- Configure Supabase Auth Redirect URLs for every environment (`/auth/callback`, `/auth/reset-password`, `/invitations/accept`).
 - Rotate any secret that is accidentally committed; deleting it from the latest commit is not enough.
 
 ## Runtime services

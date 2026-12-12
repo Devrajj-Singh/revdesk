@@ -52,10 +52,10 @@ Automate the golden path:
 
 ## Quality gates
 
-- Python: Ruff format/lint, mypy for typed modules, Pytest.
-- TypeScript: ESLint, `tsc --noEmit`, component tests where useful.
-- Browser: Playwright for golden path and critical authorization UI states.
-- Database: migration applies cleanly to an empty disposable database; RLS tests run in CI or a repeatable local command.
+- Python: Ruff format/lint (`ruff check .`, `ruff format --check .`), strict `mypy src`, and `pytest` (including JWT unit tests, 4x16 RBAC permission matrix tests, auth integration tests, and real PostgreSQL 16 RLS tests in `tests/security/test_postgres_rls.py` when `TEST_DATABASE_ADMIN_URL` is configured — executed automatically against a `postgres:16` service container in GitHub Actions CI).
+- TypeScript: ESLint (`pnpm lint`), `tsc --noEmit` (`pnpm typecheck`), Prettier (`pnpm format:check`), `pnpm test` (auth/proxy/env/secret-isolation tests), and `pnpm build`.
+- Browser: Playwright for golden path and critical authorization UI states (M2+).
+- Database: `0001_revdesk_schema.sql` + `0002_identity_workspace_security.sql` + `runtime-role-template.sql` apply cleanly to an empty disposable PostgreSQL database and run `revdesk_runtime` RLS allow/deny, composite FK, and connection-pool reuse tests.
 - Security: secret scan and dependency audit.
 
 ## Definition of done
