@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -13,10 +14,14 @@ import jwt
 import pytest
 from fastapi.testclient import TestClient
 
+from revdesk_api.api.v1.endpoints.invitations import (
+    get_email_verifier as get_invitation_email_verifier,
+)
 from revdesk_api.api.v1.endpoints.me import get_email_verifier
 from revdesk_api.api.v1.endpoints.workspaces import get_invitation_dispatcher
 from revdesk_api.core.config import Settings
 from revdesk_api.core.exceptions import AppError
+from revdesk_api.core.permissions import InvitationStatus, MembershipStatus, WorkspaceRole
 from revdesk_api.db.session import get_db_session
 from revdesk_api.integrations.supabase_admin import (
     EmailVerificationUnavailableError,
@@ -25,6 +30,7 @@ from revdesk_api.integrations.supabase_admin import (
 )
 from revdesk_api.main import create_app
 from revdesk_api.schemas.auth import AuthenticatedPrincipal
+from revdesk_api.services import workspaces as workspace_services
 from revdesk_api.services.workspaces import InvitationService, ProfileService
 
 TEST_JWT_SECRET = "test-trusted-email-hs256-jwt-secret-32b"
@@ -420,3 +426,193 @@ async def test_me_endpoint_never_reports_verified_from_user_metadata() -> None:
     assert resp.status_code == 200
     assert resp.json()["email_verified"] is False
     assert resp.json()["email_verification_status"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    "payload_kind",
+    [
+        "non_json",
+        "non_dict",
+        "missing_id",
+        "invalid_id",
+        "invalid_email_confirmed_at",
+    ],
+)
+async def test_unexpected_admin_api_payloads_fail_closed(
+    payload_kind: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Malformed or unexpected Supabase Admin API payloads fail closed without leaking secrets."""
+    user_id = uuid4()
+    settings = _make_settings()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if payload_kind == "non_json":
+            return httpx.Response(200, text="<html>upstream gateway error</html>")
+        if payload_kind == "non_dict":
+            return httpx.Response(200, json=["unexpected-list"])
+        if payload_kind == "missing_id":
+            return httpx.Response(
+                200,
+                json={"email": "user@example.com", "email_confirmed_at": "2026-12-10T10:00:00Z"},
+            )
+        if payload_kind == "invalid_id":
+            return httpx.Response(
+                200,
+                json={
+                    "id": "not-a-uuid",
+                    "email": "user@example.com",
+                    "email_confirmed_at": "2026-12-10T10:00:00Z",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": str(user_id),
+                "email": "user@example.com",
+                "email_confirmed_at": "not-an-iso-timestamp",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        verifier = SupabaseAdminUserVerifier(settings=settings, http_client=http_client)
+        app = create_app(settings)
+        app.dependency_overrides[get_db_session] = lambda: AsyncMock()
+        app.dependency_overrides[get_invitation_dispatcher] = lambda: _NoOpDispatcher()
+        app.dependency_overrides[get_invitation_email_verifier] = lambda: verifier
+
+        token = _make_jwt(
+            user_id=user_id,
+            email="user@example.com",
+            extra={"email_verified": True, "user_metadata": {"email_verified": True}},
+        )
+        client = TestClient(app)
+        response = client.post(
+            "/api/v1/invitations/accept",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"token": "raw-invitation-token-12345"},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "email_verification_unavailable"
+    assert "sb_secret_test_admin_key" not in response.text
+    assert "sb_secret_test_admin_key" not in caplog.text
+
+
+async def test_verified_invitation_acceptance_via_admin_api_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Authoritative email_confirmed_at permits invitation acceptance even without JWT claim."""
+    user_id = uuid4()
+    workspace_id = uuid4()
+    invitation_id = uuid4()
+    now = datetime.now(tz=UTC)
+
+    class _FakeTxSession:
+        def begin(self) -> _FakeTxSession:
+            return self
+
+        async def __aenter__(self) -> _FakeTxSession:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+        async def flush(self) -> None:
+            return None
+
+    invitation = SimpleNamespace(
+        id=invitation_id,
+        workspace_id=workspace_id,
+        email="invited@example.com",
+        role=WorkspaceRole.SALES_REP.value,
+        status=InvitationStatus.PENDING.value,
+        expires_at=now + timedelta(hours=24),
+        accepted_at=None,
+        accepted_by=None,
+        updated_at=now,
+    )
+
+    class _FakeInvRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def lookup_for_acceptance(self, token_hash: str) -> Any:
+            return SimpleNamespace(id=invitation_id, workspace_id=workspace_id)
+
+        async def get_by_id(
+            self,
+            *,
+            workspace_id: UUID,
+            invitation_id: UUID,
+            for_update: bool = False,
+        ) -> Any:
+            return invitation
+
+    class _FakeWsRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+            self.created_membership: tuple[UUID, UUID, str, str] | None = None
+
+        async def get_membership(self, *, workspace_id: UUID, user_id: UUID) -> None:
+            return None
+
+        async def create_membership(
+            self,
+            *,
+            workspace_id: UUID,
+            user_id: UUID,
+            role: str,
+            status: str,
+        ) -> None:
+            self.created_membership = (workspace_id, user_id, role, status)
+
+    class _FakeProfileRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def ensure_profile(self, *, user_id: UUID, display_name: str | None) -> None:
+            return None
+
+    monkeypatch.setattr(
+        workspace_services,
+        "set_transaction_context",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(workspace_services, "InvitationRepository", _FakeInvRepo)
+    monkeypatch.setattr(workspace_services, "WorkspaceRepository", _FakeWsRepo)
+    monkeypatch.setattr(workspace_services, "ProfileRepository", _FakeProfileRepo)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "id": str(user_id),
+                    "email": "Invited@Example.com",
+                    "email_confirmed_at": "2026-12-10T10:00:00Z",
+                },
+            )
+        )
+    ) as http_client:
+        verifier = SupabaseAdminUserVerifier(settings=_make_settings(), http_client=http_client)
+        service = InvitationService(
+            _FakeTxSession(),  # type: ignore[arg-type]
+            _make_settings(),
+            _NoOpDispatcher(),
+            email_verifier=verifier,
+        )
+        # Standard Supabase JWT lacks top-level email_verified, yet Admin API confirms it.
+        principal = AuthenticatedPrincipal(
+            user_id=user_id,
+            email="invited@example.com",
+            email_verified=False,
+        )
+        result = await service.accept_invitation(principal, "raw-invitation-token-12345")
+
+    assert result.workspace_id == workspace_id
+    assert result.invitation_id == invitation_id
+    assert result.role == WorkspaceRole.SALES_REP
+    assert result.status == MembershipStatus.ACTIVE
+    assert invitation.status == InvitationStatus.ACCEPTED.value
+    assert invitation.accepted_by == user_id

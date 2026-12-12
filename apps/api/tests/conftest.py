@@ -12,7 +12,8 @@ from revdesk_api.main import create_app
 @pytest.fixture
 def test_settings() -> Settings:
     """Provide isolated test settings without external credentials."""
-    return Settings(
+    return Settings(  # type: ignore[call-arg]
+        _env_file=None,
         app_env="test",
         web_origin="http://localhost:3000",
         trusted_hosts="localhost,127.0.0.1",
