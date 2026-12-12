@@ -299,6 +299,14 @@ export default function WorkspacesPage() {
 
                     <div className="flex flex-wrap gap-2">
                       <Link
+                        href={`/workspaces/${ws.workspace_id}/leads`}
+                        onClick={() => setStoredWorkspaceId(ws.workspace_id)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                      >
+                        <span>Leads</span>
+                        <ArrowRight className="size-3" aria-hidden="true" />
+                      </Link>
+                      <Link
                         href={`/workspaces/${ws.workspace_id}/members`}
                         onClick={() => setStoredWorkspaceId(ws.workspace_id)}
                         className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted"
@@ -309,11 +317,10 @@ export default function WorkspacesPage() {
                       <Link
                         href={`/workspaces/${ws.workspace_id}/settings`}
                         onClick={() => setStoredWorkspaceId(ws.workspace_id)}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted"
                       >
                         <Settings className="size-3.5" aria-hidden="true" />
                         <span>Settings</span>
-                        <ArrowRight className="size-3" aria-hidden="true" />
                       </Link>
                     </div>
                   </CardContent>

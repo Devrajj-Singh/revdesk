@@ -9,6 +9,20 @@ export type {
   ReadinessResponse,
 } from "./api";
 export type {
+  LeadCreateInput,
+  LeadDetailResponse,
+  LeadDuplicateCandidate,
+  LeadListFilters,
+  LeadListResponse,
+  LeadMutationResponse,
+  LeadRecord,
+  LeadSortField,
+  LeadSource,
+  LeadStatus,
+  LeadUpdateInput,
+  SortDirection,
+} from "./leads";
+export type {
   InvitableRole,
   Invitation,
   InvitationAcceptResponse,
@@ -16,6 +30,7 @@ export type {
   InvitationStatus,
   MembershipStatus,
   MeResponse,
+  PendingInvitation,
   Profile,
   WorkspaceDetail,
   WorkspaceMember,

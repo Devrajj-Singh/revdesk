@@ -50,6 +50,10 @@ export function WorkspaceSelector() {
       return;
     }
     setStoredWorkspaceId(nextWorkspaceId);
+    if (pathname.includes("/leads")) {
+      router.push(`/workspaces/${nextWorkspaceId}/leads`);
+      return;
+    }
     if (pathname.includes("/members")) {
       router.push(`/workspaces/${nextWorkspaceId}/members`);
       return;

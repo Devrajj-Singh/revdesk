@@ -200,13 +200,21 @@ function WorkspaceMembersContent() {
           </p>
         </div>
 
-        <Link
-          href={`/workspaces/${workspaceId}/settings`}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted"
-        >
-          <Settings className="size-3.5" aria-hidden="true" />
-          <span>Workspace Settings</span>
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href={`/workspaces/${workspaceId}/leads`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            <span>Leads</span>
+          </Link>
+          <Link
+            href={`/workspaces/${workspaceId}/settings`}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium hover:bg-muted"
+          >
+            <Settings className="size-3.5" aria-hidden="true" />
+            <span>Workspace Settings</span>
+          </Link>
+        </div>
       </div>
 
       {feedback ? (
