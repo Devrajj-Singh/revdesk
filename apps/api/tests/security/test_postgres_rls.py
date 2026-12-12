@@ -51,6 +51,9 @@ pytestmark = pytest.mark.skipif(
 REPO_ROOT = Path(__file__).resolve().parents[4]
 MIGRATION_0001 = REPO_ROOT / "supabase" / "migrations" / "0001_revdesk_schema.sql"
 MIGRATION_0002 = REPO_ROOT / "supabase" / "migrations" / "0002_identity_workspace_security.sql"
+MIGRATION_0003 = (
+    REPO_ROOT / "supabase" / "migrations" / "0003_pending_invitations_for_verified_email.sql"
+)
 RUNTIME_ROLE_SQL = REPO_ROOT / "supabase" / "manual" / "runtime-role-template.sql"
 
 TEST_JWT_SECRET = "test-postgres-rls-hs256-jwt-secret-32b"
@@ -182,7 +185,7 @@ async def pg_environment() -> AsyncIterator[dict[str, object]]:
             )
         )
 
-        for migration_path in (MIGRATION_0001, MIGRATION_0002):
+        for migration_path in (MIGRATION_0001, MIGRATION_0002, MIGRATION_0003):
             sql_text = migration_path.read_text(encoding="utf-8")
             for stmt in _split_sql_statements(sql_text):
                 await conn.execute(text(stmt))
@@ -328,6 +331,22 @@ async def test_runtime_role_is_least_privilege_and_definer_is_restricted(
             )
         ).one()
         assert tuple(priv_row) == (False, False, True)
+
+        for fn_sig in (
+            "private.list_pending_invitations_for_verified_email(text)",
+            "private.lookup_invitation_for_acceptance_by_id(uuid, text)",
+        ):
+            fn_priv = (
+                await conn.execute(
+                    text(
+                        "SELECT "
+                        f"  has_function_privilege('anon', '{fn_sig}', 'EXECUTE'), "
+                        f"  has_function_privilege('authenticated', '{fn_sig}', 'EXECUTE'), "
+                        f"  has_function_privilege('revdesk_runtime', '{fn_sig}', 'EXECUTE')"
+                    )
+                )
+            ).one()
+            assert tuple(fn_priv) == (False, False, True)
 
 
 async def test_rls_denies_missing_context_isolates_workspaces_and_prevents_pool_leak(
@@ -799,10 +818,77 @@ async def test_end_to_end_workspace_invitation_rbac_and_cross_tenant_api(
         )
         assert accept_expired.status_code == 410
 
-        reinvite_after_expiry = await client.post(
+        # Owner resends expired invitation safely -> fresh token without reusing old OTP/token.
+        resend_resp = await client.post(
+            f"/api/v1/workspaces/{ws_id}/invitations/{exp_id}/resend",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert resend_resp.status_code == 201
+        resent_id = resend_resp.json()["invitation"]["id"]
+        assert resent_id != exp_id
+        resent_token = dispatcher.latest_token()
+        assert resent_token != exp_token
+
+        # Old expired token still rejected with 410 even after resend.
+        reuse_old = await client.post(
+            "/api/v1/invitations/accept",
+            headers={"Authorization": f"Bearer {token_c}"},
+            json={"token": exp_token},
+        )
+        assert reuse_old.status_code == 410
+
+        # Scenario B: Existing verified user discovers pending invitation & accepts by ID.
+        # Cross-user probing of another user's pending invitation ID returns 404.
+        wrong_user_probe = await client.post(
+            f"/api/v1/invitations/{resent_id}/accept",
+            headers={"Authorization": f"Bearer {token_a}"},
+        )
+        assert wrong_user_probe.status_code == 404
+
+        pending_c = await client.get(
+            "/api/v1/invitations/pending",
+            headers={"Authorization": f"Bearer {token_c}"},
+        )
+        assert pending_c.status_code == 200
+        assert [item["id"] for item in pending_c.json()] == [resent_id]
+
+        accept_by_id_c = await client.post(
+            f"/api/v1/invitations/{resent_id}/accept",
+            headers={"Authorization": f"Bearer {token_c}"},
+        )
+        assert accept_by_id_c.status_code == 200
+        assert accept_by_id_c.json()["workspace_id"] == ws_id
+        assert accept_by_id_c.json()["role"] == "sales_rep"
+
+        # Duplicate acceptance via token or ID returns 409 without duplicate membership rows.
+        dup_id_accept = await client.post(
+            f"/api/v1/invitations/{resent_id}/accept",
+            headers={"Authorization": f"Bearer {token_c}"},
+        )
+        assert dup_id_accept.status_code == 409
+        dup_token_accept = await client.post(
+            "/api/v1/invitations/accept",
+            headers={"Authorization": f"Bearer {token_c}"},
+            json={"token": resent_token},
+        )
+        assert dup_token_accept.status_code == 409
+
+        async with admin_engine.begin() as conn:
+            c_memberships = (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) FROM public.workspace_memberships "
+                        "WHERE workspace_id = :ws_id AND user_id = :user_id"
+                    ),
+                    {"ws_id": UUID(ws_id), "user_id": user_c},
+                )
+            ).scalar_one()
+            assert c_memberships == 1
+
+        reinvite_after_cleanup = await client.post(
             f"/api/v1/workspaces/{ws_id}/invitations",
             headers={"Authorization": f"Bearer {token_a}"},
-            json={"email": "outsider-c@example.com", "role": "sales_rep"},
+            json={"email": "fresh-teammate@example.com", "role": "sales_rep"},
         )
-        assert reinvite_after_expiry.status_code == 201
+        assert reinvite_after_cleanup.status_code == 201
         assert re.fullmatch(r"[0-9a-f]{64}", hash_invitation_token(exp_token))

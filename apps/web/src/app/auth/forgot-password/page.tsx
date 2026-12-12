@@ -2,7 +2,8 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -12,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AuthConfigNotice } from "@/features/auth/auth-config-notice";
 import { createBrowserSupabaseClient, hasSupabaseBrowserConfig } from "@/lib/supabase/client";
+import { sanitizeRedirectPath } from "@/lib/supabase/proxy";
 
 const forgotSchema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -19,7 +21,10 @@ const forgotSchema = z.object({
 
 type ForgotValues = z.infer<typeof forgotSchema>;
 
-export default function ForgotPasswordPage() {
+function ForgotPasswordForm() {
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const nextPath = rawNext ? sanitizeRedirectPath(rawNext, "/workspaces") : null;
   const configured = hasSupabaseBrowserConfig();
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -40,7 +45,10 @@ export default function ForgotPasswordPage() {
     }
 
     const supabase = createBrowserSupabaseClient();
-    const redirectTo = `${window.location.origin}/auth/callback?next=/auth/reset-password`;
+    const resetTarget = nextPath
+      ? `/auth/reset-password?next=${encodeURIComponent(nextPath)}`
+      : "/auth/reset-password";
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(resetTarget)}`;
     const { error } = await supabase.auth.resetPasswordForEmail(values.email.trim(), {
       redirectTo,
     });
@@ -52,6 +60,10 @@ export default function ForgotPasswordPage() {
 
     setSubmittedEmail(values.email.trim());
   };
+
+  const signInHref = nextPath
+    ? `/auth/sign-in?next=${encodeURIComponent(nextPath)}`
+    : "/auth/sign-in";
 
   return (
     <div className="mx-auto max-w-md">
@@ -101,12 +113,22 @@ export default function ForgotPasswordPage() {
           </form>
 
           <p className="text-center text-xs text-muted-foreground">
-            <Link href="/auth/sign-in" className="underline-offset-4 hover:underline">
+            <Link href={signInHref} className="underline-offset-4 hover:underline">
               Back to sign in
             </Link>
           </p>
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function ForgotPasswordPage() {
+  return (
+    <Suspense
+      fallback={<div className="mx-auto max-w-md text-sm text-muted-foreground">Loading...</div>}
+    >
+      <ForgotPasswordForm />
+    </Suspense>
   );
 }

@@ -2,8 +2,8 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { AuthConfigNotice } from "@/features/auth/auth-config-notice";
 import { useSupabaseSession } from "@/features/auth/use-supabase-session";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
+import { sanitizeRedirectPath } from "@/lib/supabase/proxy";
 
 const resetSchema = z
   .object({
@@ -27,8 +28,10 @@ const resetSchema = z
 
 type ResetValues = z.infer<typeof resetSchema>;
 
-export default function ResetPasswordPage() {
+function ResetPasswordForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = sanitizeRedirectPath(searchParams.get("next"), "/workspaces");
   const { configured, loading, session } = useSupabaseSession();
   const [serverError, setServerError] = useState<string | null>(null);
   const [succeeded, setSucceeded] = useState(false);
@@ -55,7 +58,7 @@ export default function ResetPasswordPage() {
 
     setSucceeded(true);
     setTimeout(() => {
-      router.push("/workspaces");
+      router.push(nextPath);
       router.refresh();
     }, 1000);
   };
@@ -81,7 +84,7 @@ export default function ResetPasswordPage() {
 
           {succeeded ? (
             <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">
-              Password updated. Redirecting to workspaces...
+              Password updated. Continuing...
             </div>
           ) : null}
 
@@ -134,5 +137,15 @@ export default function ResetPasswordPage() {
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense
+      fallback={<div className="mx-auto max-w-md text-sm text-muted-foreground">Loading...</div>}
+    >
+      <ResetPasswordForm />
+    </Suspense>
   );
 }

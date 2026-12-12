@@ -6,6 +6,7 @@ import type {
   InvitationCreateResponse,
   MembershipStatus,
   MeResponse,
+  PendingInvitation,
   Profile,
   WorkspaceDetail,
   WorkspaceMember,
@@ -149,4 +150,33 @@ export function acceptInvitation(
     accessToken,
     body: { token },
   });
+}
+
+export function fetchPendingInvitations(accessToken: string): Promise<PendingInvitation[]> {
+  return apiRequest<PendingInvitation[]>("/api/v1/invitations/pending", { accessToken });
+}
+
+export function acceptInvitationById(
+  accessToken: string,
+  invitationId: string,
+): Promise<InvitationAcceptResponse> {
+  return apiRequest<InvitationAcceptResponse>(`/api/v1/invitations/${invitationId}/accept`, {
+    method: "POST",
+    accessToken,
+  });
+}
+
+export function resendWorkspaceInvitation(
+  accessToken: string,
+  workspaceId: string,
+  invitationId: string,
+): Promise<InvitationCreateResponse> {
+  return apiRequest<InvitationCreateResponse>(
+    `/api/v1/workspaces/${workspaceId}/invitations/${invitationId}/resend`,
+    {
+      method: "POST",
+      accessToken,
+      workspaceId,
+    },
+  );
 }

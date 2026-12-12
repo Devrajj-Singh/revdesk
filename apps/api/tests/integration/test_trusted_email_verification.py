@@ -23,8 +23,10 @@ from revdesk_api.core.config import Settings
 from revdesk_api.core.exceptions import AppError
 from revdesk_api.core.permissions import InvitationStatus, MembershipStatus, WorkspaceRole
 from revdesk_api.db.session import get_db_session
+from revdesk_api.dependencies.workspace import WorkspaceContext
 from revdesk_api.integrations.supabase_admin import (
     EmailVerificationUnavailableError,
+    InvitationDeliveryError,
     InvitationDispatchResult,
     SupabaseAdminUserVerifier,
 )
@@ -616,3 +618,330 @@ async def test_verified_invitation_acceptance_via_admin_api_succeeds(
     assert result.status == MembershipStatus.ACTIVE
     assert invitation.status == InvitationStatus.ACCEPTED.value
     assert invitation.accepted_by == user_id
+
+
+@pytest.mark.parametrize(
+    "jwt_extra",
+    [
+        {"email_verified": True},
+        {"app_metadata": {"email_verified": True}},
+        {"user_metadata": {"email_verified": True}},
+    ],
+)
+async def test_unconfirmed_admin_record_blocks_accept_and_pending_even_with_jwt_claims(
+    jwt_extra: dict[str, Any],
+) -> None:
+    """Authoritative Admin null email_confirmed_at rejects all invitation endpoints."""
+    user_id = uuid4()
+    settings = _make_settings()
+    mock_session = AsyncMock()
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "id": str(user_id),
+                    "email": "user@example.com",
+                    "email_confirmed_at": None,
+                },
+            )
+        )
+    ) as http_client:
+        verifier = SupabaseAdminUserVerifier(settings=settings, http_client=http_client)
+        app = create_app(settings)
+        app.dependency_overrides[get_db_session] = lambda: mock_session
+        app.dependency_overrides[get_invitation_dispatcher] = lambda: _NoOpDispatcher()
+        app.dependency_overrides[get_invitation_email_verifier] = lambda: verifier
+
+        token = _make_jwt(user_id=user_id, email="user@example.com", extra=jwt_extra)
+        client = TestClient(app)
+
+        pending_resp = client.get(
+            "/api/v1/invitations/pending",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        accept_token_resp = client.post(
+            "/api/v1/invitations/accept",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"token": "raw-invitation-token-12345"},
+        )
+        accept_id_resp = client.post(
+            f"/api/v1/invitations/{uuid4()}/accept",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert pending_resp.status_code == 403
+    assert pending_resp.json()["error"]["code"] == "email_not_verified"
+    assert accept_token_resp.status_code == 403
+    assert accept_token_resp.json()["error"]["code"] == "email_not_verified"
+    assert accept_id_resp.status_code == 403
+    assert accept_id_resp.json()["error"]["code"] == "email_not_verified"
+    mock_session.begin.assert_not_called()
+
+
+async def test_pending_invitations_list_returns_verified_recipients_invites(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verified users receive their pending invitations via GET /api/v1/invitations/pending."""
+    user_id = uuid4()
+    workspace_id = uuid4()
+    invitation_id = uuid4()
+    now = datetime.now(tz=UTC)
+
+    class _FakeTxSession:
+        def begin(self) -> _FakeTxSession:
+            return self
+
+        async def __aenter__(self) -> _FakeTxSession:
+            return self
+
+        async def __aexit__(self, *args: object) -> None:
+            return None
+
+    class _FakeInvRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def list_pending_for_verified_email(self, verified_email: str) -> list[Any]:
+            assert verified_email == "invitee@example.com"
+            return [
+                SimpleNamespace(
+                    id=invitation_id,
+                    workspace_id=workspace_id,
+                    workspace_name="Acme Corp",
+                    workspace_slug="acme-corp",
+                    email="invitee@example.com",
+                    role=WorkspaceRole.MANAGER.value,
+                    expires_at=now + timedelta(hours=24),
+                    created_at=now,
+                )
+            ]
+
+    monkeypatch.setattr(workspace_services, "set_transaction_context", AsyncMock(return_value=None))
+    monkeypatch.setattr(workspace_services, "InvitationRepository", _FakeInvRepo)
+
+    settings = _make_settings()
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "id": str(user_id),
+                    "email": "Invitee@Example.com",
+                    "email_confirmed_at": "2026-12-10T10:00:00Z",
+                },
+            )
+        )
+    ) as http_client:
+        verifier = SupabaseAdminUserVerifier(settings=settings, http_client=http_client)
+        app = create_app(settings)
+        app.dependency_overrides[get_db_session] = lambda: _FakeTxSession()
+        app.dependency_overrides[get_invitation_email_verifier] = lambda: verifier
+
+        token = _make_jwt(user_id=user_id, email="invitee@example.com")
+        client = TestClient(app)
+        resp = client.get(
+            "/api/v1/invitations/pending",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert resp.status_code == 200
+    items = resp.json()
+    assert len(items) == 1
+    assert items[0]["id"] == str(invitation_id)
+    assert items[0]["workspace_name"] == "Acme Corp"
+    assert items[0]["role"] == "manager"
+    assert "token_hash" not in items[0]
+
+
+async def test_resend_invitation_dispatch_failure_triggers_transaction_rollback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Supabase dispatch failure during resend raises 502 and rolls back cleanly."""
+    owner_id = uuid4()
+    workspace_id = uuid4()
+    invitation_id = uuid4()
+    now = datetime.now(tz=UTC)
+    rolled_back = False
+
+    class _RollbackTrackingSession:
+        def begin(self) -> _RollbackTrackingSession:
+            return self
+
+        async def __aenter__(self) -> _RollbackTrackingSession:
+            return self
+
+        async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+            nonlocal rolled_back
+            if exc_type is not None:
+                rolled_back = True
+
+        async def flush(self) -> None:
+            return None
+
+    previous_inv = SimpleNamespace(
+        id=invitation_id,
+        workspace_id=workspace_id,
+        email="teammate@example.com",
+        role=WorkspaceRole.ADMIN.value,
+        status=InvitationStatus.EXPIRED.value,
+        expires_at=now - timedelta(hours=1),
+        updated_at=now,
+    )
+
+    class _FakeRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def get_by_id(
+            self,
+            *,
+            workspace_id: UUID,
+            invitation_id: UUID,
+            for_update: bool = False,
+        ) -> Any:
+            return previous_inv
+
+        async def create(self, **kwargs: Any) -> Any:
+            return SimpleNamespace(
+                id=uuid4(),
+                workspace_id=workspace_id,
+                email=kwargs["email"],
+                role=kwargs["role"],
+                invited_by=owner_id,
+                status=InvitationStatus.PENDING.value,
+                expires_at=kwargs["expires_at"],
+                accepted_at=None,
+                revoked_at=None,
+                created_at=now,
+            )
+
+    class _FailingDispatcher:
+        async def send_invitation(self, **kwargs: Any) -> InvitationDispatchResult:
+            raise InvitationDeliveryError("Simulated dispatch error")
+
+    monkeypatch.setattr(workspace_services, "set_transaction_context", AsyncMock(return_value=None))
+    monkeypatch.setattr(workspace_services, "InvitationRepository", _FakeRepo)
+
+    tx_session = _RollbackTrackingSession()
+    context = WorkspaceContext(
+        session=tx_session,  # type: ignore[arg-type]
+        principal=AuthenticatedPrincipal(user_id=owner_id, email="owner@example.com"),
+        workspace=SimpleNamespace(id=workspace_id, name="Acme Corp"),  # type: ignore[arg-type]
+        membership=SimpleNamespace(role=WorkspaceRole.OWNER.value),  # type: ignore[arg-type]
+        role=WorkspaceRole.OWNER,
+    )
+    service = InvitationService(
+        tx_session,  # type: ignore[arg-type]
+        _make_settings(),
+        _FailingDispatcher(),
+    )
+
+    with pytest.raises(AppError) as exc:
+        await service.resend_invitation(context, invitation_id)
+
+    assert exc.value.status_code == 502
+    assert exc.value.code == "invitation_delivery_failed"
+    assert rolled_back is True
+
+
+async def test_membership_flush_error_rolls_back_invitation_acceptance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Database failure after membership insert rolls back invitation consumption."""
+    user_id = uuid4()
+    workspace_id = uuid4()
+    invitation_id = uuid4()
+    now = datetime.now(tz=UTC)
+    rolled_back = False
+
+    class _RollbackTrackingSession:
+        def begin(self) -> _RollbackTrackingSession:
+            return self
+
+        async def __aenter__(self) -> _RollbackTrackingSession:
+            return self
+
+        async def __aexit__(self, exc_type: object, exc: object, tb: object) -> None:
+            nonlocal rolled_back
+            if exc_type is not None:
+                rolled_back = True
+
+        async def flush(self) -> None:
+            raise RuntimeError("Simulated DB flush error after membership creation")
+
+    invitation = SimpleNamespace(
+        id=invitation_id,
+        workspace_id=workspace_id,
+        email="invited@example.com",
+        role=WorkspaceRole.SALES_REP.value,
+        status=InvitationStatus.PENDING.value,
+        expires_at=now + timedelta(hours=24),
+        accepted_at=None,
+        accepted_by=None,
+        updated_at=now,
+    )
+
+    class _FakeInvRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def lookup_for_acceptance_by_id(
+            self,
+            *,
+            invitation_id: UUID,
+            verified_email: str,
+        ) -> Any:
+            return SimpleNamespace(id=invitation_id, workspace_id=workspace_id)
+
+        async def get_by_id(self, **kwargs: Any) -> Any:
+            return invitation
+
+    class _FakeWsRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def get_membership(self, **kwargs: Any) -> None:
+            return None
+
+        async def create_membership(self, **kwargs: Any) -> None:
+            return None
+
+    class _FakeProfileRepo:
+        def __init__(self, session: object) -> None:
+            self._session = session
+
+        async def ensure_profile(self, **kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setattr(workspace_services, "set_transaction_context", AsyncMock(return_value=None))
+    monkeypatch.setattr(workspace_services, "InvitationRepository", _FakeInvRepo)
+    monkeypatch.setattr(workspace_services, "WorkspaceRepository", _FakeWsRepo)
+    monkeypatch.setattr(workspace_services, "ProfileRepository", _FakeProfileRepo)
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(
+                200,
+                json={
+                    "id": str(user_id),
+                    "email": "invited@example.com",
+                    "email_confirmed_at": "2026-12-10T10:00:00Z",
+                },
+            )
+        )
+    ) as http_client:
+        tx_session = _RollbackTrackingSession()
+        verifier = SupabaseAdminUserVerifier(settings=_make_settings(), http_client=http_client)
+        service = InvitationService(
+            tx_session,  # type: ignore[arg-type]
+            _make_settings(),
+            _NoOpDispatcher(),
+            email_verifier=verifier,
+        )
+        principal = AuthenticatedPrincipal(user_id=user_id, email="invited@example.com")
+        with pytest.raises(RuntimeError, match="Simulated DB flush error"):
+            await service.accept_invitation_by_id(principal, invitation_id)
+
+    assert rolled_back is True

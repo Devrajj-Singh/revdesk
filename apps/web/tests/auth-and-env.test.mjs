@@ -5,6 +5,11 @@ import test from "node:test";
 import { NextRequest } from "next/server.js";
 
 import {
+  appendSetupPasswordParam,
+  buildAuthErrorPath,
+  resolveFragmentAuthAction,
+} from "../src/lib/supabase/callback.ts";
+import {
   isProtectedRoute,
   sanitizeRedirectPath,
   updateSupabaseSession,
@@ -111,4 +116,60 @@ test("frontend source never exposes server secrets via NEXT_PUBLIC_ or secret en
   }
 
   walk(srcRoot);
+});
+
+test("resolveFragmentAuthAction handles otp_expired errors and invite/recovery hashes", () => {
+  const expiredRes = resolveFragmentAuthAction({
+    pathname: "/",
+    hash: "#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired",
+  });
+  assert.equal(expiredRes.action, "error");
+  assert.equal(expiredRes.errorCode, "otp_expired");
+  assert.equal(
+    expiredRes.targetPath,
+    "/auth/error?reason=Email+link+is+invalid+or+has+expired&error_code=otp_expired",
+  );
+
+  const inviteOnHome = resolveFragmentAuthAction({
+    pathname: "/",
+    hash: "#access_token=abc&refresh_token=def&type=invite",
+  });
+  assert.deepEqual(inviteOnHome, {
+    action: "redirect_after_session",
+    type: "invite",
+    targetPath: "/invitations/accept?setup=password",
+  });
+
+  const inviteOnAccept = resolveFragmentAuthAction({
+    pathname: "/invitations/accept",
+    search: "?token=raw-token-123",
+    hash: "#access_token=abc&refresh_token=def&type=invite",
+  });
+  assert.equal(inviteOnAccept.action, "none");
+
+  const recoveryOnHome = resolveFragmentAuthAction({
+    pathname: "/",
+    hash: "#access_token=abc&refresh_token=def&type=recovery",
+  });
+  assert.deepEqual(recoveryOnHome, {
+    action: "redirect_after_session",
+    type: "recovery",
+    targetPath: "/auth/reset-password",
+  });
+});
+
+test("appendSetupPasswordParam and buildAuthErrorPath preserve safe internal redirect paths", () => {
+  assert.equal(
+    appendSetupPasswordParam("/invitations/accept?token=tok123", "invite"),
+    "/invitations/accept?token=tok123&setup=password",
+  );
+  assert.equal(appendSetupPasswordParam("/workspaces", "signup"), "/workspaces");
+  assert.equal(
+    buildAuthErrorPath({
+      reason: "Email link is invalid or has expired",
+      errorCode: "otp_expired",
+      nextPath: "//evil.example",
+    }),
+    "/auth/error?reason=Email+link+is+invalid+or+has+expired&error_code=otp_expired",
+  );
 });

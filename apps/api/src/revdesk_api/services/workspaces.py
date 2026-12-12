@@ -36,6 +36,7 @@ from revdesk_api.models.invitation import WorkspaceInvitation
 from revdesk_api.models.profile import Profile
 from revdesk_api.models.workspace import Workspace
 from revdesk_api.repositories.workspaces import (
+    InvitationLookupRecord,
     InvitationRepository,
     ProfileRepository,
     WorkspaceRepository,
@@ -48,6 +49,7 @@ from revdesk_api.schemas.workspaces import (
     InvitationResponse,
     MemberUpdateRequest,
     MeResponse,
+    PendingInvitationResponse,
     ProfileResponse,
     ProfileUpdateRequest,
     WorkspaceCreateRequest,
@@ -493,33 +495,14 @@ class InvitationService:
                 existing.updated_at = now
                 await context.session.flush()
 
-            invitation = await repo.create(
-                workspace_id=context.workspace.id,
+            return await self._issue_and_dispatch_invitation(
+                repo=repo,
+                context=context,
                 email=payload.email,
-                role=validated_role.value,
-                invited_by=context.principal.user_id,
-                expires_at=expires_at,
+                role=validated_role,
+                raw_token=raw_token,
                 token_hash=token_hash,
-            )
-
-            redirect_to = f"{self._settings.cors_origins[0]}/invitations/accept?token={raw_token}"
-            try:
-                dispatch_result = await self._dispatcher.send_invitation(
-                    email=payload.email,
-                    redirect_to=redirect_to,
-                    workspace_name=context.workspace.name,
-                )
-            except InvitationDeliveryError as exc:
-                raise AppError(
-                    code="invitation_delivery_failed",
-                    message="Failed to dispatch invitation email",
-                    status_code=502,
-                ) from exc
-
-            return InvitationCreateResponse(
-                invitation=_to_invitation_response(invitation),
-                email_sent=dispatch_result.email_sent,
-                delivery_status=dispatch_result.delivery_status,
+                expires_at=expires_at,
             )
 
     async def revoke_invitation(
@@ -559,15 +542,109 @@ class InvitationService:
             await context.session.flush()
             return _to_invitation_response(invitation)
 
-    async def accept_invitation(
+    async def resend_invitation(
         self,
-        principal: AuthenticatedPrincipal,
+        context: WorkspaceContext,
+        invitation_id: UUID,
+    ) -> InvitationCreateResponse:
+        """Expire a pending/expired invitation and issue a fresh token + Auth email."""
+        now = datetime.now(tz=UTC)
+        raw_token, token_hash = generate_invitation_token()
+        expires_at = now + timedelta(hours=self._settings.invitation_ttl_hours)
+
+        async with context.session.begin():
+            await set_transaction_context(
+                context.session,
+                user_id=context.principal.user_id,
+                workspace_id=context.workspace.id,
+            )
+            repo = InvitationRepository(context.session)
+            previous = await repo.get_by_id(
+                workspace_id=context.workspace.id,
+                invitation_id=invitation_id,
+                for_update=True,
+            )
+            if previous is None:
+                raise AppError(
+                    code="not_found",
+                    message="Invitation not found",
+                    status_code=404,
+                )
+            if previous.status == InvitationStatus.ACCEPTED.value:
+                raise AppError(
+                    code="invitation_already_accepted",
+                    message="This invitation has already been accepted",
+                    status_code=409,
+                )
+            if previous.status == InvitationStatus.REVOKED.value:
+                raise AppError(
+                    code="invitation_revoked",
+                    message="Revoked invitations cannot be resent; create a new invitation",
+                    status_code=409,
+                )
+
+            validated_role = validate_invitation_role(previous.role)
+            target_email = previous.email.strip().lower()
+            previous.status = InvitationStatus.EXPIRED.value
+            previous.updated_at = now
+            await context.session.flush()
+
+            return await self._issue_and_dispatch_invitation(
+                repo=repo,
+                context=context,
+                email=target_email,
+                role=validated_role,
+                raw_token=raw_token,
+                token_hash=token_hash,
+                expires_at=expires_at,
+            )
+
+    async def _issue_and_dispatch_invitation(
+        self,
+        *,
+        repo: InvitationRepository,
+        context: WorkspaceContext,
+        email: str,
+        role: InvitableRole,
         raw_token: str,
-    ) -> InvitationAcceptResponse:
+        token_hash: str,
+        expires_at: datetime,
+    ) -> InvitationCreateResponse:
+        invitation = await repo.create(
+            workspace_id=context.workspace.id,
+            email=email,
+            role=role.value,
+            invited_by=context.principal.user_id,
+            expires_at=expires_at,
+            token_hash=token_hash,
+        )
+
+        redirect_to = f"{self._settings.cors_origins[0]}/invitations/accept?token={raw_token}"
+        try:
+            dispatch_result = await self._dispatcher.send_invitation(
+                email=email,
+                redirect_to=redirect_to,
+                workspace_name=context.workspace.name,
+            )
+        except InvitationDeliveryError as exc:
+            raise AppError(
+                code="invitation_delivery_failed",
+                message="Failed to dispatch invitation email",
+                status_code=502,
+            ) from exc
+
+        return InvitationCreateResponse(
+            invitation=_to_invitation_response(invitation),
+            email_sent=dispatch_result.email_sent,
+            delivery_status=dispatch_result.delivery_status,
+        )
+
+    async def _verify_authoritative_email(self, principal: AuthenticatedPrincipal) -> str:
+        """Verify caller email ownership and confirmation via server-side Supabase Auth Admin."""
         if not principal.email:
             raise AppError(
                 code="email_not_verified",
-                message="A verified email address is required to accept an invitation",
+                message="A verified email address is required to access invitations",
                 status_code=403,
             )
 
@@ -604,9 +681,74 @@ class InvitationService:
                 status_code=403,
             )
 
-        verified_email = auth_status.email
+        return auth_status.email
 
+    async def list_pending_for_me(
+        self,
+        principal: AuthenticatedPrincipal,
+    ) -> list[PendingInvitationResponse]:
+        """List non-expired pending invitations for the authoritatively verified caller."""
+        verified_email = await self._verify_authoritative_email(principal)
+
+        async with self._session.begin():
+            await set_transaction_context(
+                self._session,
+                user_id=principal.user_id,
+                workspace_id=None,
+            )
+            inv_repo = InvitationRepository(self._session)
+            rows = await inv_repo.list_pending_for_verified_email(verified_email)
+            return [
+                PendingInvitationResponse(
+                    id=row.id,
+                    workspace_id=row.workspace_id,
+                    workspace_name=row.workspace_name,
+                    workspace_slug=row.workspace_slug,
+                    email=row.email,
+                    role=InvitableRole(row.role),
+                    expires_at=row.expires_at,
+                    created_at=row.created_at,
+                )
+                for row in rows
+            ]
+
+    async def accept_invitation(
+        self,
+        principal: AuthenticatedPrincipal,
+        raw_token: str,
+    ) -> InvitationAcceptResponse:
+        """Accept a pending invitation using its raw secret token."""
+        verified_email = await self._verify_authoritative_email(principal)
         token_hash = hash_invitation_token(raw_token)
+        return await self._accept_with_lookup(
+            principal=principal,
+            verified_email=verified_email,
+            token_hash=token_hash,
+            invitation_id=None,
+        )
+
+    async def accept_invitation_by_id(
+        self,
+        principal: AuthenticatedPrincipal,
+        invitation_id: UUID,
+    ) -> InvitationAcceptResponse:
+        """Accept a pending invitation by ID when owned by the verified caller email."""
+        verified_email = await self._verify_authoritative_email(principal)
+        return await self._accept_with_lookup(
+            principal=principal,
+            verified_email=verified_email,
+            token_hash=None,
+            invitation_id=invitation_id,
+        )
+
+    async def _accept_with_lookup(
+        self,
+        *,
+        principal: AuthenticatedPrincipal,
+        verified_email: str,
+        token_hash: str | None,
+        invitation_id: UUID | None,
+    ) -> InvitationAcceptResponse:
         now = datetime.now(tz=UTC)
 
         async with self._session.begin():
@@ -616,7 +758,17 @@ class InvitationService:
                 workspace_id=None,
             )
             inv_repo = InvitationRepository(self._session)
-            lookup = await inv_repo.lookup_for_acceptance(token_hash)
+            lookup: InvitationLookupRecord | None
+            if token_hash is not None:
+                lookup = await inv_repo.lookup_for_acceptance(token_hash)
+            elif invitation_id is not None:
+                lookup = await inv_repo.lookup_for_acceptance_by_id(
+                    invitation_id=invitation_id,
+                    verified_email=verified_email,
+                )
+            else:
+                lookup = None
+
             if lookup is None:
                 raise AppError(
                     code="invitation_not_found",

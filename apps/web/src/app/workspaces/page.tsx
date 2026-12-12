@@ -2,7 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Building2, Plus, Settings, Users } from "lucide-react";
+import { ArrowRight, Building2, MailCheck, Plus, Settings, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -17,7 +17,13 @@ import { Label } from "@/components/ui/label";
 import { AuthConfigNotice } from "@/features/auth/auth-config-notice";
 import { useSupabaseSession } from "@/features/auth/use-supabase-session";
 import { setStoredWorkspaceId } from "@/features/workspaces/workspace-storage";
-import { ApiClientError, createWorkspace, fetchMe } from "@/lib/api-client";
+import {
+  acceptInvitationById,
+  ApiClientError,
+  createWorkspace,
+  fetchMe,
+  fetchPendingInvitations,
+} from "@/lib/api-client";
 
 const createWorkspaceSchema = z.object({
   name: z.string().trim().min(2, "Workspace name must be at least 2 characters").max(120),
@@ -52,11 +58,38 @@ export default function WorkspacesPage() {
   const queryClient = useQueryClient();
   const { configured, loading, user, accessToken } = useSupabaseSession();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   const meQuery = useQuery({
     queryKey: ["me", user?.id],
     queryFn: () => fetchMe(accessToken!),
     enabled: Boolean(accessToken),
+  });
+
+  const isEmailVerified =
+    meQuery.data?.email_verification_status === "verified" && meQuery.data.email_verified;
+
+  const pendingInvitesQuery = useQuery({
+    queryKey: ["pending-invitations", user?.id],
+    queryFn: () => fetchPendingInvitations(accessToken!),
+    enabled: Boolean(accessToken && isEmailVerified),
+  });
+
+  const acceptInviteMutation = useMutation({
+    mutationFn: (invitationId: string) => acceptInvitationById(accessToken!, invitationId),
+    onSuccess: (accepted) => {
+      setInviteError(null);
+      setStoredWorkspaceId(accepted.workspace_id);
+      void queryClient.invalidateQueries({ queryKey: ["me", user?.id] });
+      void queryClient.invalidateQueries({ queryKey: ["workspaces", user?.id] });
+      void queryClient.invalidateQueries({ queryKey: ["pending-invitations", user?.id] });
+      router.push(`/workspaces/${accepted.workspace_id}/members`);
+    },
+    onError: (error) => {
+      setInviteError(
+        error instanceof ApiClientError ? error.message : "Unable to accept invitation.",
+      );
+    },
   });
 
   const {
@@ -127,6 +160,7 @@ export default function WorkspacesPage() {
   }
 
   const workspaces = meQuery.data?.workspaces ?? [];
+  const pendingInvitations = pendingInvitesQuery.data ?? [];
 
   return (
     <div className="space-y-8">
@@ -138,23 +172,87 @@ export default function WorkspacesPage() {
           </p>
         </div>
         {meQuery.data ? (
-          <Badge
-            variant={
-              meQuery.data.email_verification_status === "verified" && meQuery.data.email_verified
-                ? "success"
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant={
+                meQuery.data.email_verification_status === "verified" && meQuery.data.email_verified
+                  ? "success"
+                  : meQuery.data.email_verification_status === "unavailable"
+                    ? "neutral"
+                    : "warning"
+              }
+            >
+              {meQuery.data.email_verification_status === "verified" && meQuery.data.email_verified
+                ? "Email verified"
                 : meQuery.data.email_verification_status === "unavailable"
-                  ? "neutral"
-                  : "warning"
-            }
-          >
-            {meQuery.data.email_verification_status === "verified" && meQuery.data.email_verified
-              ? "Email verified"
-              : meQuery.data.email_verification_status === "unavailable"
-                ? "Email verification unavailable"
-                : "Email unverified"}
-          </Badge>
+                  ? "Email verification unavailable"
+                  : "Email unverified"}
+            </Badge>
+            {meQuery.data.email_verification_status === "unverified" ? (
+              <Link
+                href={`/auth/verify-email${user.email ? `?email=${encodeURIComponent(user.email)}` : ""}`}
+                className="text-xs font-medium underline underline-offset-4"
+              >
+                Verify email
+              </Link>
+            ) : null}
+          </div>
         ) : null}
       </div>
+
+      {pendingInvitations.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <MailCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+              <CardTitle>Pending Workspace Invitations</CardTitle>
+            </div>
+            <CardDescription>
+              Accept an invitation issued to your verified email ({meQuery.data?.email}).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {inviteError ? (
+              <div
+                role="alert"
+                className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900"
+              >
+                {inviteError}
+              </div>
+            ) : null}
+            <div className="divide-y divide-border rounded-lg border border-border">
+              {pendingInvitations.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Building2 className="size-4 text-muted-foreground" aria-hidden="true" />
+                      <span className="font-semibold">{inv.workspace_name}</span>
+                      <Badge variant="info">{inv.role}</Badge>
+                    </div>
+                    <p className="font-mono text-xs text-muted-foreground">
+                      /{inv.workspace_slug} · Expires {new Date(inv.expires_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={acceptInviteMutation.isPending}
+                    onClick={() => {
+                      setInviteError(null);
+                      acceptInviteMutation.mutate(inv.id);
+                    }}
+                  >
+                    {acceptInviteMutation.isPending ? "Accepting..." : "Accept invitation"}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-5">
         <div className="space-y-4 lg:col-span-3">

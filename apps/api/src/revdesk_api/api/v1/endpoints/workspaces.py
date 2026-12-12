@@ -191,3 +191,22 @@ async def revoke_workspace_invitation(
     """Revoke a pending workspace invitation (owner/admin only)."""
     service = InvitationService(context.session, settings, dispatcher)
     return await service.revoke_invitation(context, invitation_id)
+
+
+@router.post(
+    "/{workspace_id}/invitations/{invitation_id}/resend",
+    response_model=InvitationCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Reissue invitation with a fresh token",
+)
+async def resend_workspace_invitation(
+    invitation_id: UUID,
+    context: WorkspaceContext = Depends(
+        require_workspace_permission(Permission.INVITATIONS_MANAGE)
+    ),
+    settings: Settings = Depends(get_settings),
+    dispatcher: InvitationDispatcher = Depends(get_invitation_dispatcher),
+) -> InvitationCreateResponse:
+    """Expire an existing pending/expired invitation and dispatch a fresh one (owner/admin only)."""
+    service = InvitationService(context.session, settings, dispatcher)
+    return await service.resend_invitation(context, invitation_id)

@@ -24,16 +24,35 @@ def _hs256_app(secret: str = "test-hs256-jwt-secret-32-bytes-long") -> tuple[Tes
 def test_protected_endpoints_reject_missing_and_malformed_tokens() -> None:
     """Missing, non-bearer, and invalid tokens return 401 error envelopes."""
     client, secret = _hs256_app()
+    sample_id = str(uuid4())
 
-    for path in ("/api/v1/me", "/api/v1/workspaces"):
-        no_auth = client.get(path)
+    endpoints: list[tuple[str, str, dict[str, str] | None]] = [
+        ("GET", "/api/v1/me", None),
+        ("GET", "/api/v1/workspaces", None),
+        ("GET", "/api/v1/invitations/pending", None),
+        ("POST", "/api/v1/invitations/accept", {"token": "raw-invitation-token-12345"}),
+        ("POST", f"/api/v1/invitations/{sample_id}/accept", None),
+    ]
+
+    for method, path, body in endpoints:
+        no_auth = client.request(method, path, json=body)
         assert no_auth.status_code == 401
         assert no_auth.json()["error"]["code"] == "unauthenticated"
 
-        bad_scheme = client.get(path, headers={"Authorization": "Basic dXNlcjpwYXNz"})
+        bad_scheme = client.request(
+            method,
+            path,
+            json=body,
+            headers={"Authorization": "Basic dXNlcjpwYXNz"},
+        )
         assert bad_scheme.status_code == 401
 
-        malformed = client.get(path, headers={"Authorization": "Bearer not.a.jwt"})
+        malformed = client.request(
+            method,
+            path,
+            json=body,
+            headers={"Authorization": "Bearer not.a.jwt"},
+        )
         assert malformed.status_code == 401
 
         wrong_sig = jwt.encode(
@@ -46,6 +65,11 @@ def test_protected_endpoints_reject_missing_and_malformed_tokens() -> None:
             "wrong-secret-32-bytes-long-0000000",
             algorithm="HS256",
         )
-        invalid_resp = client.get(path, headers={"Authorization": f"Bearer {wrong_sig}"})
+        invalid_resp = client.request(
+            method,
+            path,
+            json=body,
+            headers={"Authorization": f"Bearer {wrong_sig}"},
+        )
         assert invalid_resp.status_code == 401
         assert secret not in invalid_resp.text

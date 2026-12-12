@@ -23,6 +23,7 @@ import {
   fetchWorkspaceInvitations,
   fetchWorkspaceMembers,
   removeWorkspaceMember,
+  resendWorkspaceInvitation,
   revokeWorkspaceInvitation,
   updateWorkspaceMember,
 } from "@/lib/api-client";
@@ -147,6 +148,32 @@ function WorkspaceMembersContent() {
       setFeedback(null);
       setErrorMessage(
         error instanceof ApiClientError ? error.message : "Failed to revoke invitation.",
+      );
+    },
+  });
+
+  const resendMutation = useMutation({
+    mutationFn: (invitationId: string) =>
+      resendWorkspaceInvitation(accessToken!, workspaceId, invitationId),
+    onSuccess: (result) => {
+      setErrorMessage(null);
+      if (result.email_sent) {
+        setFeedback(`Fresh invitation email sent to ${result.invitation.email}.`);
+      } else if (result.delivery_status === "existing_user_sign_in_required") {
+        setFeedback(
+          `Fresh invitation created for ${result.invitation.email}. Because they already have a Supabase Auth account, they can sign in and accept it on Workspaces or /invitations/accept.`,
+        );
+      } else {
+        setFeedback(
+          `Fresh invitation saved for ${result.invitation.email}, but email delivery is not configured on the API server.`,
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: ["workspace-invitations", workspaceId] });
+    },
+    onError: (error) => {
+      setFeedback(null);
+      setErrorMessage(
+        error instanceof ApiClientError ? error.message : "Failed to resend invitation.",
       );
     },
   });
@@ -346,16 +373,29 @@ function WorkspaceMembersContent() {
                           </p>
                         </div>
 
-                        {inv.status === "pending" ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => revokeMutation.mutate(inv.id)}
-                            disabled={revokeMutation.isPending}
-                          >
-                            Revoke
-                          </Button>
+                        {inv.status === "pending" || inv.status === "expired" ? (
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => resendMutation.mutate(inv.id)}
+                              disabled={resendMutation.isPending}
+                            >
+                              Resend
+                            </Button>
+                            {inv.status === "pending" ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => revokeMutation.mutate(inv.id)}
+                                disabled={revokeMutation.isPending}
+                              >
+                                Revoke
+                              </Button>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
                     ))}

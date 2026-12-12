@@ -25,6 +25,20 @@ class InvitationLookupRecord:
     expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PendingInvitationRecord:
+    """Pending invitation summary scoped to a verified recipient email."""
+
+    id: UUID
+    workspace_id: UUID
+    workspace_name: str
+    workspace_slug: str
+    email: str
+    role: str
+    expires_at: datetime
+    created_at: datetime
+
+
 class ProfileRepository:
     """Data access for public.profiles."""
 
@@ -257,3 +271,55 @@ class InvitationRepository:
             status=row["status"],
             expires_at=row["expires_at"],
         )
+
+    async def lookup_for_acceptance_by_id(
+        self,
+        *,
+        invitation_id: UUID,
+        verified_email: str,
+    ) -> InvitationLookupRecord | None:
+        """Resolve an invitation by ID only when its normalized email matches the verified user."""
+        stmt = text(
+            "SELECT id, workspace_id, email, role, status, expires_at "
+            "FROM private.lookup_invitation_for_acceptance_by_id(:invitation_id, :email)"
+        )
+        result = await self._session.execute(
+            stmt,
+            {"invitation_id": invitation_id, "email": verified_email.strip().lower()},
+        )
+        row = result.mappings().first()
+        if row is None:
+            return None
+        return InvitationLookupRecord(
+            id=row["id"],
+            workspace_id=row["workspace_id"],
+            email=row["email"],
+            role=row["role"],
+            status=row["status"],
+            expires_at=row["expires_at"],
+        )
+
+    async def list_pending_for_verified_email(
+        self,
+        verified_email: str,
+    ) -> list[PendingInvitationRecord]:
+        """List non-expired pending invitations matching an authoritatively verified email."""
+        stmt = text(
+            "SELECT id, workspace_id, workspace_name, workspace_slug, email, role, "
+            "expires_at, created_at "
+            "FROM private.list_pending_invitations_for_verified_email(:email)"
+        )
+        result = await self._session.execute(stmt, {"email": verified_email.strip().lower()})
+        return [
+            PendingInvitationRecord(
+                id=row["id"],
+                workspace_id=row["workspace_id"],
+                workspace_name=row["workspace_name"],
+                workspace_slug=row["workspace_slug"],
+                email=row["email"],
+                role=row["role"],
+                expires_at=row["expires_at"],
+                created_at=row["created_at"],
+            )
+            for row in result.mappings().all()
+        ]

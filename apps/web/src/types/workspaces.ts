@@ -79,3 +79,14 @@ export interface InvitationAcceptResponse {
   status: MembershipStatus;
   invitation_id: string;
 }
+
+export interface PendingInvitation {
+  id: string;
+  workspace_id: string;
+  workspace_name: string;
+  workspace_slug: string;
+  email: string;
+  role: InvitableRole;
+  expires_at: string;
+  created_at: string;
+}

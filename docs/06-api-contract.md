@@ -35,7 +35,10 @@ Workspace selection: `X-Workspace-ID: <uuid>` or a workspace-scoped path; the AP
 - `GET /api/v1/workspaces/{workspace_id}/invitations` — list workspace invitations (`owner`/`admin` only; never returns `token_hash`).
 - `POST /api/v1/workspaces/{workspace_id}/invitations` — create hashed-token invitation (`admin`/`manager`/`sales_rep` only, `409` on duplicate active pending invite) and dispatch via Supabase Auth (`502` + rollback if dispatch fails).
 - `POST /api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/revoke` (alias `DELETE .../invitations/{invitation_id}`) — revoke a pending invitation (`owner`/`admin` only).
+- `POST /api/v1/workspaces/{workspace_id}/invitations/{invitation_id}/resend` — expire a pending/expired invitation and issue a fresh token + Auth email (`201 Created`, `owner`/`admin` only; never reuses expired tokens).
+- `GET /api/v1/invitations/pending` — list non-expired pending invitations matching the authoritatively verified Auth email (`503` if Auth Admin verification unavailable, `403` if unconfirmed/mismatched).
 - `POST /api/v1/invitations/accept` — accept invitation using `{ "token": "..." }`; requires authoritative Supabase Auth Admin confirmation (`email_confirmed_at` non-null and matching `id`/`email`, failing closed with `503` if Auth Admin verification is unconfigured/unavailable and `403` if unconfirmed or mismatched), pending/unexpired/non-revoked state, and non-conflicting membership.
+- `POST /api/v1/invitations/{invitation_id}/accept` — accept a pending invitation by ID when it matches the authoritatively verified Auth email (same strict verification, expiry, email match, and single-use guarantees).
 
 Supabase Auth handles credentials and sessions. FastAPI handles JWT verification, workspace membership, RBAC, and admin-side invitations.
 

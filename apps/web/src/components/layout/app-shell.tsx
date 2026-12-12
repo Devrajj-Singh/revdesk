@@ -7,6 +7,7 @@ import { Suspense, type ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AuthUrlFragmentListener } from "@/features/auth/auth-url-fragment-listener";
 import { useSupabaseSession } from "@/features/auth/use-supabase-session";
 import { WorkspaceSelector } from "@/features/workspaces/workspace-selector";
 import { clearStoredWorkspaceId } from "@/features/workspaces/workspace-storage";
@@ -58,6 +59,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
 
             <Suspense fallback={null}>
+              <AuthUrlFragmentListener />
               <WorkspaceSelector />
             </Suspense>
 

@@ -244,3 +244,16 @@ class InvitationAcceptResponse(BaseModel):
     role: WorkspaceRole
     status: MembershipStatus
     invitation_id: UUID
+
+
+class PendingInvitationResponse(BaseModel):
+    """Pending invitation visible only to the authoritatively email-verified recipient."""
+
+    id: UUID
+    workspace_id: UUID
+    workspace_name: str
+    workspace_slug: str
+    email: str
+    role: InvitableRole
+    expires_at: datetime
+    created_at: datetime
