@@ -19,6 +19,8 @@ grant usage, select on all sequences in schema public to revdesk_runtime;
 grant execute on function private.current_workspace_id() to revdesk_runtime;
 grant execute on function private.current_user_id() to revdesk_runtime;
 grant execute on function private.lookup_invitation_for_acceptance(text) to revdesk_runtime;
+grant execute on function private.list_pending_invitations_for_verified_email(text) to revdesk_runtime;
+grant execute on function private.lookup_invitation_for_acceptance_by_id(uuid, text) to revdesk_runtime;
 
 -- Set default privileges for future tables created by the migration owner.
 -- Replace postgres below if your migration owner is different.
